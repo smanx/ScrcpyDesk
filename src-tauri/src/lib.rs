@@ -287,6 +287,14 @@ async fn start_cast(
             }
         }
 
+        // 模拟器上 Android 13+ 创建虚拟屏需要 trusted display 权限，先让 adbd 以 root 运行
+        if req.mode == "extended"
+            && req.serial.starts_with("emulator-")
+            && !adb_bin.as_os_str().is_empty()
+        {
+            adb::ensure_root(&adb_bin, &req.serial)?;
+        }
+
         let mut session = sessions.start(&app, &scrcpy, &req, values)?;
         {
             let mut cfg = config.lock().unwrap();

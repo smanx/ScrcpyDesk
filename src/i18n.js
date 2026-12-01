@@ -251,6 +251,8 @@ const backendErrors = {
   '开启 TCP 模式失败': 'Failed to enable TCP mode',
   '未获取到设备 IP，请确认手机已连接 WiFi 网络。': 'Could not get the device IP. Make sure the phone is connected to WiFi.',
   '连接 WiFi 失败': 'Failed to connect over WiFi',
+  'adb root 失败': 'adb root failed',
+  '模拟器的虚拟屏需要 root 权限，但 adb root 未生效。': 'Extended display on the emulator requires root access, but adb root did not take effect.',
 }
 
 export const localeState = reactive({ language: 'auto', current: 'en' })

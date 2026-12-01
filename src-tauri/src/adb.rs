@@ -160,6 +160,23 @@ pub fn enable_wifi(adb: &Path, serial: &str) -> Result<String, String> {
     }
 }
 
+/// 模拟器在 Android 13+ 上创建虚拟屏需要 ADD_TRUSTED_DISPLAY 权限，
+/// 只有 adbd 以 root 运行时才行。这里尝试 adb root 并等待设备恢复。
+pub fn ensure_root(adb: &Path, serial: &str) -> Result<(), String> {
+    let output = run_output(adb, &["-s", serial, "root"]);
+    let lower = output.to_lowercase();
+    if lower.contains("cannot run as root") || lower.contains("error:") {
+        return Err(format!("adb root 失败: {}", output.trim()));
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let identity = run_output(adb, &["-s", serial, "shell", "id"]);
+    if !identity.contains("uid=0") {
+        return Err("模拟器的虚拟屏需要 root 权限，但 adb root 未生效。".into());
+    }
+    Ok(())
+}
+
 pub fn connect(adb: &Path, ip: &str) -> String {
     let addr = if ip.contains(':') { ip.to_string() } else { format!("{}:5555", ip) };
     run_output(adb, &["connect", &addr]).trim().to_string()
