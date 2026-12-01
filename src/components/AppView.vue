@@ -54,15 +54,18 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
 
 <template>
   <div class="page" @click="closeMenu">
-    <div class="apps-toolbar">
-      <n-input v-model:value="state.search" :placeholder="t('searchPlaceholder')" clearable style="max-width: 360px" />
+    <div class="toolbar-card">
+      <div class="search-wrap">
+        <n-input v-model:value="state.search" :placeholder="t('searchPlaceholder')" clearable />
+      </div>
       <span class="apps-count">
-        {{ t('appsCount', { n: filteredStarred.length + filteredOthers.length }) }}
+        {{ filteredStarred.length + filteredOthers.length }}
         <span v-if="state.appListUpdating" class="updating-dot" :title="t('updating')"></span>
       </span>
-      <div class="toolbar-spacer"></div>
-      <n-button secondary :loading="state.loadingApps" @click="loadApps(true)">⟳ {{ t('refreshApps') }}</n-button>
-      <n-button tertiary :loading="state.starting" @click="startCast({ mode: 'mirror', app: null })">🖥 {{ t('mirrorScreen') }}</n-button>
+      <n-button size="small" secondary :loading="state.loadingApps" @click="loadApps(true)">⟳ {{ t('refreshApps') }}</n-button>
+      <button class="primary-action" :disabled="state.starting" @click="startCast({ mode: 'mirror', app: null })">
+        <span>▣</span>{{ t('mirrorScreen') }}
+      </button>
     </div>
 
     <div v-if="state.loadingApps && !state.apps.length" class="app-grid">
@@ -74,7 +77,12 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
 
     <template v-else>
       <section v-if="filteredStarred.length" class="apps-section">
-        <div class="section-label">⭐ {{ t('frequent') }} <span class="section-count">{{ filteredStarred.length }}</span></div>
+        <div class="section-head">
+          <span class="section-bar"></span>
+          <span class="section-title">★ {{ t('frequent') }}</span>
+          <span class="section-count">{{ filteredStarred.length }}</span>
+          <span class="section-line"></span>
+        </div>
         <div class="app-grid">
           <AppTile
             v-for="app in filteredStarred"
@@ -88,7 +96,12 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
       </section>
 
       <section class="apps-section">
-        <div class="section-label">{{ t('allApps') }} <span class="section-count">{{ filteredOthers.length }}</span></div>
+        <div class="section-head">
+          <span class="section-bar"></span>
+          <span class="section-title">{{ t('allApps') }}</span>
+          <span class="section-count">{{ filteredOthers.length }}</span>
+          <span class="section-line"></span>
+        </div>
         <div v-if="filteredOthers.length" class="app-grid">
           <AppTile
             v-for="app in filteredOthers"
@@ -126,9 +139,9 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
     <div v-if="state.error" class="error-text">{{ state.error }}</div>
 
     <div v-if="menu.visible" class="context-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop>
-      <button @click="starCurrent">⭐ {{ isStarred(menu.app) ? t('menuUnstar') : t('menuStar') }}</button>
-      <button @click="openConfig('app', menu.app?.package, menu.app?.label)">⚙ {{ t('menuAppConfig') }}</button>
-      <button @click="clearAppConfig">⟲ {{ t('menuClearApp') }}</button>
+      <button @click="starCurrent"><span>★</span>{{ isStarred(menu.app) ? t('menuUnstar') : t('menuStar') }}</button>
+      <button @click="openConfig('app', menu.app?.package, menu.app?.label)"><span>⚙</span>{{ t('menuAppConfig') }}</button>
+      <button @click="clearAppConfig"><span>↺</span>{{ t('menuClearApp') }}</button>
     </div>
   </div>
 </template>

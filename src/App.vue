@@ -23,11 +23,11 @@ const scrcpyVersion = computed(() =>
 
 const themeOverrides = {
   common: {
-    primaryColor: '#6366f1',
-    primaryColorHover: '#818cf8',
+    primaryColor: '#6d5efc',
+    primaryColorHover: '#8b7cf8',
     primaryColorPressed: '#4f46e5',
-    borderRadius: '8px',
-    fontFamily: 'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+    borderRadius: '10px',
+    fontFamily: 'Inter, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
   },
 }
 
@@ -100,43 +100,44 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       <n-layout-header class="header">
         <div class="brand">
           <button v-if="state.view === 'apps'" class="back-button" @click="state.view = 'device'">←</button>
-          <span class="brand-icon">▣</span>
-          <strong>ScrcpyDesk</strong>
-          <span v-if="state.view === 'apps' && currentDevice" class="brand-sub">/ {{ currentDevice.name }}</span>
+          <div class="brand-mark">S</div>
+          <span class="brand-name">ScrcpyDesk</span>
+          <template v-if="state.view === 'apps' && currentDevice">
+            <span class="brand-divider"></span>
+            <span class="brand-sub">{{ currentDevice.name }}</span>
+          </template>
         </div>
-        <n-space align="center" :size="10">
-          <n-button size="small" quaternary :title="t('languageLabel')" @click="quickToggleLanguage">
+        <div class="header-tools">
+          <button class="tool-button" :title="t('languageLabel')" @click="quickToggleLanguage">
             {{ localeState.current === 'en' ? 'EN' : '中' }}
-          </n-button>
-          <n-button size="small" quaternary :title="t('themeLabel')" @click="quickToggleTheme">
+          </button>
+          <button class="tool-button" :title="t('themeLabel')" @click="quickToggleTheme">
             {{ themeState.current === 'dark' ? '☀' : '☾' }}
-          </n-button>
-          <n-button size="small" quaternary @click="openSettings">{{ t('settings') }}</n-button>
-        </n-space>
+          </button>
+          <button class="tool-button primary" @click="openSettings">{{ t('settings') }}</button>
+        </div>
       </n-layout-header>
 
-      <n-layout-content class="content" :native-scrollbar="false">
+      <n-layout-content class="content" :class="{ 'has-sessions': state.sessions.length }" :native-scrollbar="false">
         <DeviceView v-if="state.view === 'device'" />
         <AppView v-else />
-
-        <section v-if="state.sessions.length" class="block sessions-block">
-          <div class="block-title">{{ t('activeSessions') }}</div>
-          <div v-for="s in state.sessions" :key="s.id" class="session-card">
-            <div class="session-info">
-              <span class="dot"></span>
-              <strong>{{ sessionLabel(s) }}</strong>
-              <span class="session-sub">{{ s.serial }}</span>
-            </div>
-            <n-space :size="8">
-              <n-button size="tiny" secondary @click="copyCommand(s.command)">{{ t('copyCommand') }}</n-button>
-              <n-button size="tiny" tertiary type="error" @click="stopCast(s.id)">{{ t('stopSession') }}</n-button>
-            </n-space>
-          </div>
-        </section>
-
         <div class="footer">{{ t('footer') }}</div>
       </n-layout-content>
     </n-layout>
+
+    <div v-if="state.sessions.length" class="session-dock">
+      <div class="dock-head"><span class="dot"></span>{{ t('activeSessions') }}</div>
+      <div v-for="s in state.sessions" :key="s.id" class="session-card">
+        <div class="session-info">
+          <strong>{{ sessionLabel(s) }}</strong>
+          <span class="session-sub">{{ s.serial }}</span>
+        </div>
+        <n-space :size="6">
+          <n-button size="tiny" secondary @click="copyCommand(s.command)">{{ t('copyCommand') }}</n-button>
+          <n-button size="tiny" tertiary type="error" @click="stopCast(s.id)">{{ t('stopSession') }}</n-button>
+        </n-space>
+      </div>
+    </div>
 
     <ConfigDialog
       v-if="state.configDialog"

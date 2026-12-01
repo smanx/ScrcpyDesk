@@ -19,7 +19,7 @@ function hash(text) {
 
 const background = computed(() => {
   const color = Palette[hash(props.packageName) % Palette.length]
-  return `linear-gradient(140deg, ${color}, ${color}bb)`
+  return `linear-gradient(135deg, ${color} 0%, ${color}dd 55%, ${color}88 100%)`
 })
 
 const letter = computed(() => {
@@ -34,16 +34,18 @@ const letter = computed(() => {
 
 <style scoped>
 .app-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
   color: #fff;
-  font-size: 26px;
-  font-weight: 600;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, .12);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -.5px;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, .16), inset 0 1px 0 rgba(255, 255, 255, .28);
   user-select: none;
+  transition: transform .18s;
 }
 </style>
