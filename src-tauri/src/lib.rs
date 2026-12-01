@@ -6,7 +6,7 @@ mod scrcpy;
 use adb::{BinaryInfo, Device};
 use apps::AppEntry;
 use config::{AppConfigStore, ConfigPatch, ConfigValues, EffectiveConfig};
-use scrcpy::{CastRequest, SessionInfo, SessionManager};
+use scrcpy::{CastFailure, CastRequest, SessionInfo, SessionManager};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Listener, Manager, State};
@@ -20,6 +20,10 @@ struct AppState {
 struct DeviceInfo {
     serial: String,
     android_version: u32,
+}
+
+fn cast_error(failure: CastFailure) -> String {
+    serde_json::to_string(&failure).unwrap_or_else(|_| failure.summary.clone())
 }
 
 async fn blocking<F, R>(task: F) -> Result<R, String>
@@ -272,31 +276,24 @@ async fn start_cast(
         let values = &effective.values;
 
         if scrcpy.as_os_str().is_empty() {
-            return Err("未找到 scrcpy。请运行 npm run binaries 或在设置中指定路径。".into());
+            return Err(cast_error(CastFailure::new("spawn", "未找到 scrcpy", "请运行 npm run binaries 或在设置中指定路径。")));
         }
         if req.mode == "extended" && adb::version_major(&info.scrcpy_version) < 3 {
-            return Err("扩展投屏需要 scrcpy 3.0 或以上版本，请更新二进制。".into());
+            return Err(cast_error(CastFailure::new("validation", "版本过低", "扩展投屏需要 scrcpy 3.0 或以上版本，请更新二进制。")));
         }
         if !adb_bin.as_os_str().is_empty() {
             let version = adb::android_version(&adb_bin, &req.serial);
             if values.audio_mode == "both" && version != 0 && version < 13 {
-                return Err("两端同时发声需要 Android 13 或以上版本。".into());
+                return Err(cast_error(CastFailure::new("validation", "系统版本不支持", "两端同时发声需要 Android 13 或以上版本。")));
             }
             if values.audio_mode == "computer" && version != 0 && version < 11 {
-                return Err("该设备无法捕获音频，请选择「只在手机发声」。".into());
+                return Err(cast_error(CastFailure::new("validation", "系统版本不支持", "该设备无法捕获音频，请选择「只在手机发声」。")));
             }
         }
 
-        // 模拟器上 Android 13+ 创建虚拟屏需要 trusted display 权限，先让 adbd 以 root 运行
-        if req.mode == "extended"
-            && req.serial.starts_with("emulator-")
-            && !adb_bin.as_os_str().is_empty()
-        {
-            adb::ensure_root(&adb_bin, &req.serial)?;
-        }
-
-        let adb_for_retry = if adb_bin.as_os_str().is_empty() { None } else { Some(adb_bin.as_path()) };
-        let mut session = sessions.start(&app, &scrcpy, adb_for_retry, &req, values)?;
+        let mut session = sessions
+            .start(&app, &scrcpy, &req, values)
+            .map_err(cast_error)?;
         {
             let mut cfg = config.lock().unwrap();
             cfg.last_device = req.serial.clone();

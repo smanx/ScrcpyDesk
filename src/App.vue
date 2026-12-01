@@ -72,6 +72,23 @@ function sessionLabel(session) {
   return session.app ? t('sessionExtendedApp', { name: session.app }) : t('sessionExtended')
 }
 
+const errorReasonKeys = {
+  virtual_display: 'reasonVirtualDisplay',
+  audio: 'reasonAudio',
+  startup: 'reasonStartup',
+  spawn: 'reasonSpawn',
+  validation: 'reasonValidation',
+  generic: 'reasonGeneric',
+}
+const errorReason = computed(() => t(errorReasonKeys[state.errorDialog?.kind] || 'reasonGeneric'))
+
+async function copyErrorDetail() {
+  try {
+    await navigator.clipboard.writeText(state.errorDialog?.detail || '')
+    message.success(t('copyDetail'))
+  } catch (_) { /* 静默 */ }
+}
+
 async function quickToggleLanguage() {
   const language = toggleLanguage()
   try {
@@ -146,6 +163,32 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       :label="state.configDialog.label"
       @close="state.configDialog = null"
     />
+
+    <n-modal
+      :show="!!state.errorDialog"
+      preset="card"
+      :title="state.errorDialog?.summary || t('castFailed')"
+      style="width: 520px; max-width: 92vw"
+      :mask-closable="false"
+      @update:show="(v) => { if (!v) state.errorDialog = null }"
+    >
+      <div class="error-dialog">
+        <div class="error-icon">!</div>
+        <p class="error-reason">{{ errorReason }}</p>
+        <n-collapse v-if="state.errorDialog?.detail">
+          <n-collapse-item :title="t('errorDetail')" name="detail">
+            <pre class="error-detail">{{ state.errorDialog.detail }}</pre>
+          </n-collapse-item>
+        </n-collapse>
+      </div>
+      <template #footer>
+        <div class="dialog-footer">
+          <n-button v-if="state.errorDialog?.detail" secondary @click="copyErrorDetail">{{ t('copyDetail') }}</n-button>
+          <div class="footer-spacer"></div>
+          <n-button type="primary" @click="state.errorDialog = null">OK</n-button>
+        </div>
+      </template>
+    </n-modal>
 
     <n-drawer v-model:show="settingsOpen" :width="440" placement="right">
       <n-drawer-content :title="t('settings')" closable>

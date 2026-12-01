@@ -28,6 +28,7 @@ export const state = reactive({
   search: '',
   sessions: [],
   configDialog: null,
+  errorDialog: null,
 })
 
 export const currentDevice = computed(() =>
@@ -212,10 +213,26 @@ export async function startCast(overrides = {}) {
     const session = await invoke('start_cast', { req })
     state.sessions = [session, ...state.sessions]
     notify({ type: 'success', text: t('toastStarted') })
+    if (session.notice === 'audio_aac') {
+      notify({ type: 'info', text: t('audioFallback') })
+    }
     return true
   } catch (e) {
-    state.error = translateError(e)
-    notify({ type: 'error', text: translateError(e) })
+    let payload = null
+    try {
+      payload = JSON.parse(String(e))
+    } catch (_) { /* 普通字符串错误 */ }
+    if (payload && payload.kind && payload.summary) {
+      state.errorDialog = {
+        kind: payload.kind,
+        summary: translateError(payload.summary),
+        detail: payload.detail || '',
+      }
+    } else {
+      const message = translateError(e)
+      state.error = message
+      state.errorDialog = { kind: 'generic', summary: message, detail: '' }
+    }
     return false
   } finally {
     state.starting = false

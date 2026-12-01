@@ -309,6 +309,22 @@ html { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; 
   font-size: 11px; color: var(--muted); line-height: 1.8;
 }
 
+.error-dialog { display: flex; flex-direction: column; gap: 12px; }
+.error-icon {
+  width: 34px; height: 34px; border-radius: 11px;
+  background: rgba(239, 68, 68, .12); color: var(--danger);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 18px; font-weight: 700;
+}
+.error-reason { margin: 0; font-size: 12px; line-height: 1.8; color: var(--text); }
+.error-detail {
+  margin: 0; padding: 10px 12px; max-height: 220px; overflow: auto;
+  background: var(--note); border: 1px solid var(--border-soft); border-radius: 10px;
+  font-size: 10px; line-height: 1.6; color: var(--muted); white-space: pre-wrap; word-break: break-all;
+}
+.dialog-footer { display: flex; align-items: center; gap: 10px; }
+.footer-spacer { flex: 1; }
+
 .hint { margin-top: 8px; font-size: 11px; color: var(--muted); line-height: 1.6; }
 .hint.small { margin-top: 6px; font-size: 10px; }
 

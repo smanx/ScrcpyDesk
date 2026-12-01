@@ -134,6 +134,14 @@
 - 在不往设备安装辅助 App 的约束下，没有跨 ROM 100% 可靠的方案
 - 已完整移除该功能及依赖（icons.rs、icon.dex、Java 辅助程序、zip/base64/png crate、右键菜单、i18n 文案），保留「首字符 + 包名哈希色块」
 
+## 阶段 3.21：移除 root 与降级版本，结构化错误弹窗 ✅
+
+- [x] 移除所有 `adb root` 尝试与 scrcpy 3.0 降级方案：始终使用最新版 scrcpy
+- [x] 保留其他降级：设备无 Opus 编码器时自动切 AAC，并通过 toast 明确告知用户
+- [x] scrcpy 启动失败返回结构化错误（kind/summary/detail），前端弹窗给出原因说明、折叠查看日志、复制详情
+- [x] ADD_TRUSTED_DISPLAY（Android 15 QPR2+ 权限限制）给出准确提示并建议改用镜像投屏
+- [x] 真机验证：镜像投屏显示 AAC 降级提示；WeAppDev 扩展投屏失败显示可读弹窗
+
 ## 阶段 4：三平台发布（进行中）
 
 - [x] GitHub Actions 矩阵配置（windows / macos universal / linux）

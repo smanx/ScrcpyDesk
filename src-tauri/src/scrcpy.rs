@@ -1,4 +1,3 @@
-use crate::adb;
 use crate::config::{self, ConfigValues};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -31,8 +30,23 @@ pub struct SessionInfo {
     pub app: Option<String>,
     pub command: String,
     pub log: String,
+    pub notice: Option<String>,
     pub running: bool,
     pub started_at: String,
+}
+
+/// 结构化启动错误：前端据此显示可读弹窗，而不是大段日志
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CastFailure {
+    pub kind: String,
+    pub summary: String,
+    pub detail: String,
+}
+
+impl CastFailure {
+    pub fn new(kind: &str, summary: &str, detail: &str) -> Self {
+        Self { kind: kind.into(), summary: summary.into(), detail: detail.into() }
+    }
 }
 
 struct Session {
@@ -181,23 +195,22 @@ impl SessionManager {
         &self,
         app: &AppHandle,
         scrcpy: &Path,
-        adb: Option<&Path>,
         req: &CastRequest,
         cfg: &ConfigValues,
-    ) -> Result<SessionInfo, String> {
+    ) -> Result<SessionInfo, CastFailure> {
         let id = format!("{}", now_ms());
         let log_dir = config::data_dir(app).join("logs");
-        fs::create_dir_all(&log_dir).map_err(|e| format!("无法创建日志目录: {}", e))?;
+        fs::create_dir_all(&log_dir)
+            .map_err(|e| CastFailure::new("spawn", "无法创建日志目录", &e.to_string()))?;
         let log_path = log_dir.join(format!("{}.log", id));
 
         let mut args = build_args(app, req, cfg, None);
         let mut retried_audio = false;
-        let mut retried_root = false;
 
-        // 启动后短暂观察：部分设备（尤其模拟器）没有 opus 编码器，会立刻崩溃。
-        // 此时自动降级为 aac 重试；仍失败则把日志作为错误返回，避免界面“没反应”。
+        // 启动后观察 1 秒：捕获“立刻崩溃”的情况并自动降级，不再静默失败。
         let child = loop {
-            let log_file = File::create(&log_path).map_err(|e| format!("无法创建日志文件: {}", e))?;
+            let log_file = File::create(&log_path)
+                .map_err(|e| CastFailure::new("spawn", "无法创建日志文件", &e.to_string()))?;
             let mut cmd = Command::new(scrcpy);
             cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::from(log_file));
             #[cfg(windows)]
@@ -205,7 +218,7 @@ impl SessionManager {
 
             let mut child = cmd.spawn().map_err(|e| {
                 let log = fs::read_to_string(&log_path).unwrap_or_default();
-                format!("启动 scrcpy 失败: {}\n{}", e, log)
+                CastFailure::new("spawn", "无法启动 scrcpy", &format!("{}\n{}", e, log.trim()))
             })?;
 
             let mut exited = false;
@@ -229,22 +242,19 @@ impl SessionManager {
                 continue;
             }
 
-            // Android 13+ 创建 trusted 虚拟屏需要 ADD_TRUSTED_DISPLAY 权限；
-            // 让 adbd 以 root 运行后原样重试一次（模拟器/可 root 设备有效）。
-            let needs_root = log.contains("ADD_TRUSTED_DISPLAY");
-            if needs_root && !retried_root {
+            // Android 15 QPR2+ 移除了 shell 的 ADD_TRUSTED_DISPLAY 权限，
+            // 不降级 scrcpy 版本，也不尝试 root，直接给出可诊断的结构化错误。
+            if log.contains("ADD_TRUSTED_DISPLAY") {
                 let _ = child.kill();
                 let _ = child.wait();
-                retried_root = true;
-                if let Some(adb) = adb {
-                    adb::ensure_root(adb, &req.serial)?;
-                    continue;
-                }
+                return Err(CastFailure::new("virtual_display", "无法创建虚拟屏", &log.trim()));
             }
 
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("scrcpy 启动后立即退出。日志:\n{}", log.trim()));
+            let kind = if opus_missing { "audio" } else { "startup" };
+            let summary = if opus_missing { "音频编码不兼容" } else { "scrcpy 启动失败" };
+            return Err(CastFailure::new(kind, summary, &log.trim()));
         };
 
         // 保持语言无关：前端根据 mode/app 生成对应语言的会话标题
@@ -258,6 +268,7 @@ impl SessionManager {
             app: req.app.clone(),
             command: command_string(scrcpy, &args),
             log: log_path.to_string_lossy().into_owned(),
+            notice: if retried_audio { Some("audio_aac".into()) } else { None },
             running: true,
             started_at: id,
         };
