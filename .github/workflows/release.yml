@@ -1,3 +1,4 @@
+# 打 tag（v*）或手动触发时构建 Windows / macOS / Linux 安装包
 name: release
 
 on:
