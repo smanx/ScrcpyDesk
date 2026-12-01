@@ -34,16 +34,20 @@ const qualityOptions = computed(() => [
   { label: t('optionQualityHigh'), value: 'high' },
 ])
 
-const fields = [
-  { key: 'audio_mode', labelKey: 'sound', type: 'select', options: audioOptions },
-  { key: 'quality', labelKey: 'quality', type: 'select', options: qualityOptions },
+// 注意：模板不会自动展开普通对象里的 ref，所以选项必须在 computed 里取 .value
+const fields = computed(() => [
+  { key: 'audio_mode', labelKey: 'sound', type: 'select', options: audioOptions.value },
+  { key: 'quality', labelKey: 'quality', type: 'select', options: qualityOptions.value },
   { key: 'bitrate', labelKey: 'bitrate', type: 'slider' },
   { key: 'fullscreen', labelKey: 'fullscreen', type: 'switch' },
   { key: 'record', labelKey: 'record', type: 'switch' },
   { key: 'stay_awake', labelKey: 'stayAwake', type: 'switch' },
   { key: 'screen_off', labelKey: 'screenOff', type: 'switch' },
+])
+const trackedKeys = [
+  'audio_mode', 'quality', 'bitrate', 'fullscreen', 'record',
+  'stay_awake', 'screen_off', 'resolution', 'flex', 'dpi',
 ]
-const trackedKeys = [...fields.map((f) => f.key), 'resolution', 'flex', 'dpi']
 
 const form = reactive({})
 const sources = ref({})
