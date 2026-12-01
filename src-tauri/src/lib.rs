@@ -1,0 +1,352 @@
+mod adb;
+mod apps;
+mod config;
+mod scrcpy;
+
+use adb::{BinaryInfo, Device};
+use apps::AppEntry;
+use config::{AppConfigStore, ConfigPatch, ConfigValues, EffectiveConfig};
+use scrcpy::{CastRequest, SessionInfo, SessionManager};
+use serde::Serialize;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Listener, Manager, State};
+
+struct AppState {
+    config: Arc<Mutex<AppConfigStore>>,
+    sessions: Arc<SessionManager>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DeviceInfo {
+    serial: String,
+    android_version: u32,
+}
+
+async fn blocking<F, R>(task: F) -> Result<R, String>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_config(state: State<'_, AppState>) -> AppConfigStore {
+    state.config.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn save_config(app: AppHandle, cfg: AppConfigStore, state: State<'_, AppState>) -> Result<(), String> {
+    config::save(&app, &cfg)?;
+    *state.config.lock().unwrap() = cfg;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_effective_config(
+    serial: String,
+    package: Option<String>,
+    state: State<'_, AppState>,
+) -> EffectiveConfig {
+    let cfg = state.config.lock().unwrap();
+    config::resolve(&cfg, &serial, package.as_deref())
+}
+
+#[tauri::command]
+fn save_defaults(
+    app: AppHandle,
+    values: ConfigValues,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.defaults = values;
+    config::save(&app, &cfg)
+}
+
+#[tauri::command]
+fn save_device_config(
+    app: AppHandle,
+    serial: String,
+    patch: ConfigPatch,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.devices.entry(serial).or_default().merge(&patch);
+    config::save(&app, &cfg)
+}
+
+#[tauri::command]
+fn save_app_config(
+    app: AppHandle,
+    serial: String,
+    package: String,
+    patch: ConfigPatch,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.apps.entry(serial).or_default().entry(package).or_default().merge(&patch);
+    config::save(&app, &cfg)
+}
+
+#[tauri::command]
+fn clear_device_config(
+    app: AppHandle,
+    serial: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.devices.remove(&serial);
+    config::save(&app, &cfg)
+}
+
+#[tauri::command]
+fn clear_app_config(
+    app: AppHandle,
+    serial: String,
+    package: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    if let Some(apps) = cfg.apps.get_mut(&serial) {
+        apps.remove(&package);
+        if apps.is_empty() {
+            cfg.apps.remove(&serial);
+        }
+    }
+    config::save(&app, &cfg)
+}
+
+#[tauri::command]
+fn toggle_star(
+    app: AppHandle,
+    serial: String,
+    package: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let mut cfg = state.config.lock().unwrap();
+    let list = cfg.starred.entry(serial).or_default();
+    if let Some(index) = list.iter().position(|p| p == &package) {
+        list.remove(index);
+    } else {
+        list.push(package);
+    }
+    let stars = list.clone();
+    config::save(&app, &cfg)?;
+    Ok(stars)
+}
+
+#[tauri::command]
+async fn get_binary_info(app: AppHandle, state: State<'_, AppState>) -> Result<BinaryInfo, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let cfg = config.lock().unwrap();
+        adb::binary_info(&app, &cfg.adb_path, &cfg.scrcpy_path)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn list_devices(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<Device>, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let cfg = config.lock().unwrap();
+        let path = adb::resolve(&app, "adb", &cfg.adb_path);
+        if path.as_os_str().is_empty() {
+            Err("未找到 adb。请在设置中指定路径，或运行 npm run binaries。".into())
+        } else {
+            Ok(adb::list_devices(&path))
+        }
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn connect_device(
+    app: AppHandle,
+    ip: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        let result = adb::connect(&path, &ip);
+        let mut cfg = config.lock().unwrap();
+        if !cfg.wifi_history.contains(&ip) {
+            cfg.wifi_history.push(ip.clone());
+        }
+        let _ = config::save(&app, &cfg);
+        Ok(result)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn enable_wifi_device(
+    app: AppHandle,
+    serial: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        adb::enable_wifi(&path, &serial)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn get_device_info(
+    app: AppHandle,
+    serial: String,
+    state: State<'_, AppState>,
+) -> Result<DeviceInfo, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        Ok(DeviceInfo {
+            serial: serial.clone(),
+            android_version: adb::android_version(&path, &serial),
+        })
+    })
+    .await?
+}
+
+#[tauri::command]
+fn list_apps_cached(app: AppHandle, serial: String) -> Vec<AppEntry> {
+    apps::read_cache(&app, &serial).unwrap_or_default()
+}
+
+#[tauri::command]
+async fn list_apps(app: AppHandle, serial: String, state: State<'_, AppState>) -> Result<Vec<AppEntry>, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let scrcpy = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "scrcpy", &cfg.scrcpy_path)
+        };
+        if scrcpy.as_os_str().is_empty() {
+            return Err("未找到 scrcpy。请运行 npm run binaries 或在设置中指定路径。".into());
+        }
+        apps::list_apps(&app, &scrcpy, &serial)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn start_cast(
+    app: AppHandle,
+    req: CastRequest,
+    state: State<'_, AppState>,
+) -> Result<SessionInfo, String> {
+    let config = state.config.clone();
+    let sessions = state.sessions.clone();
+    blocking(move || {
+        let (effective, scrcpy, info, adb_bin) = {
+            let cfg = config.lock().unwrap();
+            let effective = config::resolve(&cfg, &req.serial, req.app.as_deref());
+            let scrcpy = adb::resolve(&app, "scrcpy", &cfg.scrcpy_path);
+            let info = adb::binary_info(&app, &cfg.adb_path, &cfg.scrcpy_path);
+            let adb_bin = adb::resolve(&app, "adb", &cfg.adb_path);
+            (effective, scrcpy, info, adb_bin)
+        };
+        let values = &effective.values;
+
+        if scrcpy.as_os_str().is_empty() {
+            return Err("未找到 scrcpy。请运行 npm run binaries 或在设置中指定路径。".into());
+        }
+        if req.mode == "extended" && adb::version_major(&info.scrcpy_version) < 3 {
+            return Err("扩展投屏需要 scrcpy 3.0 或以上版本，请更新二进制。".into());
+        }
+        if !adb_bin.as_os_str().is_empty() {
+            let version = adb::android_version(&adb_bin, &req.serial);
+            if values.audio_mode == "both" && version != 0 && version < 13 {
+                return Err("两端同时发声需要 Android 13 或以上版本。".into());
+            }
+            if values.audio_mode == "computer" && version != 0 && version < 11 {
+                return Err("该设备无法捕获音频，请选择「只在手机发声」。".into());
+            }
+        }
+
+        let mut session = sessions.start(&app, &scrcpy, &req, values)?;
+        {
+            let mut cfg = config.lock().unwrap();
+            cfg.last_device = req.serial.clone();
+            let _ = config::save(&app, &cfg);
+        }
+        session.running = true;
+        Ok(session)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn stop_cast(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let sessions = state.sessions.clone();
+    blocking(move || sessions.stop(&id)).await?
+}
+
+#[tauri::command]
+fn list_sessions(state: State<'_, AppState>) -> Vec<SessionInfo> {
+    state.sessions.list()
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let cfg = config::load(app.handle());
+            app.manage(AppState {
+                config: Arc::new(Mutex::new(cfg)),
+                sessions: Arc::new(SessionManager::new()),
+            });
+            let handle = app.handle().clone();
+            app.listen("tauri://destroyed", move |_| {
+                if let Some(state) = handle.try_state::<AppState>() {
+                    state.sessions.shutdown_all();
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            save_config,
+            get_effective_config,
+            save_defaults,
+            save_device_config,
+            save_app_config,
+            clear_device_config,
+            clear_app_config,
+            toggle_star,
+            get_binary_info,
+            list_devices,
+            connect_device,
+            get_device_info,
+            enable_wifi_device,
+            list_apps_cached,
+            list_apps,
+            start_cast,
+            stop_cast,
+            list_sessions,
+        ])
+        .run(tauri::generate_context!())
+        .expect("ScrcpyDesk 启动失败");
+}

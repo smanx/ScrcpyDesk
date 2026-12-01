@@ -1,0 +1,276 @@
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useMessage } from 'naive-ui'
+import { t, translateError, appLabel } from '../i18n'
+import { getEffective, saveLayer, clearLayer, currentDevice } from '../store'
+
+const props = defineProps({
+  layer: { type: String, required: true },
+  packageName: { type: String, default: null },
+  label: { type: String, default: '' },
+})
+const emit = defineEmits(['close'])
+const message = useMessage()
+
+const resolutionOptions = computed(() => [
+  { label: t('optionResLocal'), value: 'local' },
+  { label: t('optionResDevice'), value: 'device' },
+  { label: t('optionRes720'), value: '720x1280' },
+  { label: t('optionRes1080'), value: '1080x1920' },
+  { label: t('optionRes1280'), value: '1280x720' },
+  { label: t('optionRes1920'), value: '1920x1080' },
+  { label: t('optionRes2560'), value: '2560x1440' },
+  { label: t('optionResCustom'), value: 'custom' },
+])
+const audioOptions = computed(() => [
+  { label: t('optionAudioDevice'), value: 'device' },
+  { label: t('optionAudioComputer'), value: 'computer' },
+  { label: t('optionAudioBoth'), value: 'both' },
+])
+const qualityOptions = computed(() => [
+  { label: t('optionQualityAuto'), value: 'auto' },
+  { label: t('optionQualityLow'), value: 'low' },
+  { label: t('optionQualityMedium'), value: 'medium' },
+  { label: t('optionQualityHigh'), value: 'high' },
+])
+
+const fields = [
+  { key: 'audio_mode', labelKey: 'sound', type: 'select', options: audioOptions },
+  { key: 'quality', labelKey: 'quality', type: 'select', options: qualityOptions },
+  { key: 'bitrate', labelKey: 'bitrate', type: 'slider' },
+  { key: 'fullscreen', labelKey: 'fullscreen', type: 'switch' },
+  { key: 'record', labelKey: 'record', type: 'switch' },
+  { key: 'stay_awake', labelKey: 'stayAwake', type: 'switch' },
+  { key: 'screen_off', labelKey: 'screenOff', type: 'switch' },
+]
+const trackedKeys = [...fields.map((f) => f.key), 'resolution', 'flex', 'dpi']
+
+const form = reactive({})
+const sources = ref({})
+const original = ref({})
+const saving = ref(false)
+const resolutionChoice = ref('device')
+
+const title = computed(() => {
+  if (props.layer === 'default') return t('titleDefault')
+  if (props.layer === 'device') return t('titleDevice', { name: currentDevice.value?.name || '' })
+  return t('titleApp', { name: appLabel(props.label) || props.packageName })
+})
+
+const sourceColors = { app: '#6366f1', device: '#f59e0b', default: '#9ca3af' }
+const sourceTextKeys = { app: 'legendApp', device: 'legendDevice', default: 'legendDefault' }
+
+function sourceKey(key) {
+  return sources.value[key] || 'default'
+}
+
+function sourceColor(key) {
+  return sourceColors[sourceKey(key)]
+}
+
+function sourceText(key) {
+  return t(sourceTextKeys[sourceKey(key)])
+}
+
+const isCustomResolution = computed(() => resolutionChoice.value === 'custom')
+const parts = computed(() => String(form.resolution || '1920x1080').split('x'))
+const width = computed({
+  get: () => Number(parts.value[0]) || 1920,
+  set: (v) => { form.resolution = `${Math.max(1, Number(v) || 1)}x${height.value}` },
+})
+const height = computed({
+  get: () => Number(parts.value[1]) || 1080,
+  set: (v) => { form.resolution = `${width.value}x${Math.max(1, Number(v) || 1)}` },
+})
+
+function onResolutionChange(value) {
+  resolutionChoice.value = value
+  if (value === 'device') {
+    form.resolution = 'default'
+    form.flex = false
+  } else if (value === 'local') {
+    form.resolution = 'local'
+    form.flex = false
+  } else {
+    form.flex = false
+    form.resolution = value === 'custom' ? '1920x1080' : value
+  }
+}
+
+const resolutionSources = computed(() => {
+  const seen = new Set()
+  const result = []
+  for (const key of ['resolution', 'flex']) {
+    const layer = sourceKey(key)
+    if (!seen.has(layer)) {
+      seen.add(layer)
+      result.push({ layer, color: sourceColors[layer], text: t(sourceTextKeys[layer]) })
+    }
+  }
+  return result
+})
+
+onMounted(async () => {
+  try {
+    const eff = await getEffective(props.layer === 'app' ? props.packageName : null)
+    Object.assign(form, eff.values)
+    if (form.dpi == null) form.dpi = 0
+    if (form.flex == null) form.flex = false
+    original.value = { ...eff.values }
+    sources.value = eff.sources
+    if (form.resolution === 'local') {
+      resolutionChoice.value = 'local'
+    } else if (form.resolution === 'default' || !form.resolution) {
+      resolutionChoice.value = 'device'
+    } else {
+      resolutionChoice.value = resolutionOptions.value.some((o) => o.value === form.resolution)
+        ? form.resolution
+        : 'custom'
+    }
+  } catch (e) {
+    message.error(translateError(e))
+  }
+})
+
+async function save() {
+  saving.value = true
+  try {
+    const patch = {}
+    if (props.layer === 'default') {
+      Object.assign(patch, form)
+    } else {
+      for (const key of trackedKeys) {
+        if (form[key] !== original.value[key]) patch[key] = form[key]
+      }
+    }
+    await saveLayer(props.layer, patch, props.packageName)
+    message.success(t('saved'))
+    emit('close')
+  } catch (e) {
+    message.error(translateError(e))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function clear() {
+  try {
+    await clearLayer(props.layer, props.packageName)
+    message.success(t('clearDone'))
+    emit('close')
+  } catch (e) {
+    message.error(translateError(e))
+  }
+}
+</script>
+
+<template>
+  <n-modal
+    :show="true"
+    preset="card"
+    :title="title"
+    style="width:600px;max-width:94vw"
+    :mask-closable="false"
+    @update:show="(v) => { if (!v) emit('close') }"
+  >
+    <div class="dialog-body">
+      <div v-if="layer !== 'default'" class="legend">
+        <span class="dot default"></span>{{ t('legendDefault') }}
+        <span class="dot device"></span>{{ t('legendDevice') }}
+        <span class="dot app"></span>{{ t('legendApp') }}
+        <span class="legend-hint">{{ t('legendHint') }}</span>
+      </div>
+
+      <div class="config-row">
+        <div class="config-label">
+          {{ t('resolution') }}
+          <template v-if="layer !== 'default'">
+            <span v-for="source in resolutionSources" :key="source.layer" class="source-badge" :style="{ color: source.color }">● {{ source.text }}</span>
+          </template>
+        </div>
+        <div class="config-control">
+          <n-select
+            :value="resolutionChoice"
+            :options="resolutionOptions"
+            size="small"
+            class="control-select"
+            @update:value="onResolutionChange"
+          />
+          <div v-if="isCustomResolution" class="custom-resolution">
+            <n-input-number v-model:value="width" :min="1" :max="4096" size="tiny" :placeholder="t('width')" class="size-input" />
+            <span>×</span>
+            <n-input-number v-model:value="height" :min="1" :max="4096" size="tiny" :placeholder="t('height')" class="size-input" />
+            <span class="unit">{{ t('pixels') }}</span>
+          </div>
+          <span class="row-hint">{{ t('resolutionHint') }}</span>
+        </div>
+      </div>
+
+      <div class="config-row">
+        <div class="config-label">
+          {{ t('ppi') }}
+          <span v-if="layer !== 'default'" class="source-badge" :style="{ color: sourceColor('dpi') }">● {{ sourceText('dpi') }}</span>
+        </div>
+        <div class="config-control">
+          <n-input-number v-model:value="form.dpi" :min="0" :max="640" :step="10" size="small" class="control-select" placeholder="0" />
+          <span class="row-hint">{{ t('ppiHint') }}</span>
+        </div>
+      </div>
+
+      <div class="config-row" v-for="field in fields" :key="field.key">
+        <div class="config-label">
+          {{ t(field.labelKey) }}
+          <span v-if="layer !== 'default'" class="source-badge" :style="{ color: sourceColor(field.key) }">● {{ sourceText(field.key) }}</span>
+        </div>
+        <div class="config-control">
+          <n-select v-if="field.type === 'select'" v-model:value="form[field.key]" :options="field.options" size="small" class="control-select" />
+          <n-slider v-else-if="field.type === 'slider'" v-model:value="form[field.key]" :min="2" :max="100" :step="1" class="control-slider" />
+          <n-switch v-else v-model:value="form[field.key]" class="switch-control" />
+        </div>
+      </div>
+
+      <div class="note-box">{{ t('qualityNote') }}</div>
+    </div>
+
+    <template #footer>
+      <div class="dialog-footer">
+        <n-button v-if="layer !== 'default'" quaternary type="error" @click="clear">{{ t('clearLayer') }}</n-button>
+        <div class="footer-spacer"></div>
+        <n-button @click="emit('close')">{{ t('cancel') }}</n-button>
+        <n-button type="primary" :loading="saving" @click="save">{{ t('save') }}</n-button>
+      </div>
+    </template>
+  </n-modal>
+</template>
+
+<style scoped>
+.dialog-body { max-height: 62vh; overflow-y: auto; padding-right: 6px; }
+.legend { font-size: 11px; color: var(--muted); margin-bottom: 10px; display: flex; align-items: center; gap: 6px; }
+.legend .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.default { background: #9ca3af; }
+.dot.device { background: #f59e0b; }
+.dot.app { background: #6366f1; }
+.legend-hint { color: var(--faint); }
+
+.config-row {
+  display: grid; grid-template-columns: 132px minmax(0, 1fr);
+  align-items: center; gap: 12px; padding: 8px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+.config-label { font-size: 13px; color: var(--text); white-space: nowrap; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.source-badge { font-size: 10px; white-space: nowrap; }
+.config-control { min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.control-select { width: 100%; max-width: 280px; }
+.control-slider { width: 100%; max-width: 280px; }
+.switch-control { align-self: flex-start; }
+.custom-resolution { display: flex; align-items: center; gap: 6px; }
+.size-input { width: 108px; }
+.unit { font-size: 11px; color: var(--faint); }
+.row-hint { font-size: 11px; color: var(--faint); line-height: 1.5; }
+.note-box {
+  margin-top: 12px; padding: 10px 12px; border-radius: 8px;
+  background: var(--note); font-size: 11px; color: var(--muted); line-height: 1.6;
+}
+.dialog-footer { display: flex; align-items: center; gap: 10px; }
+.footer-spacer { flex: 1; }
+</style>

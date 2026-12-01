@@ -1,0 +1,317 @@
+import { computed, reactive } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { setLanguagePreference, t, toggleLanguage, translateError, appLabel } from './i18n'
+import { setThemePreference, toggleTheme } from './theme'
+
+export { toggleLanguage, toggleTheme }
+
+let notify = () => {}
+export function setNotifier(fn) {
+  notify = fn
+}
+
+export const state = reactive({
+  view: 'device',
+  devices: [],
+  selectedSerial: '',
+  androidVersion: 0,
+  apps: [],
+  appsByDevice: {},
+  appsFetchedAt: {},
+  loadingApps: false,
+  appListUpdating: false,
+  binaryInfo: {},
+  config: {},
+  error: '',
+  loadingDevices: false,
+  starting: false,
+  search: '',
+  sessions: [],
+  configDialog: null,
+})
+
+export const currentDevice = computed(() =>
+  state.devices.find((d) => d.serial === state.selectedSerial),
+)
+
+export const starredPackages = computed(() =>
+  state.config.starred?.[state.selectedSerial] || [],
+)
+
+export const starredApps = computed(() =>
+  starredPackages.value
+    .map((pkg) => state.apps.find((a) => a.package === pkg))
+    .filter(Boolean),
+)
+
+export const otherApps = computed(() =>
+  state.apps.filter((a) => !starredPackages.value.includes(a.package)),
+)
+
+function match(app, query) {
+  return (
+    app.label.toLowerCase().includes(query) ||
+    appLabel(app.label).toLowerCase().includes(query) ||
+    app.package.toLowerCase().includes(query)
+  )
+}
+
+export const filteredStarred = computed(() => {
+  const q = state.search.trim().toLowerCase()
+  return q ? starredApps.value.filter((a) => match(a, q)) : starredApps.value
+})
+
+export const filteredOthers = computed(() => {
+  const q = state.search.trim().toLowerCase()
+  return q ? otherApps.value.filter((a) => match(a, q)) : otherApps.value
+})
+
+export async function reloadConfig() {
+  state.config = await invoke('get_config')
+}
+
+export async function init() {
+  try {
+    await reloadConfig()
+    setLanguagePreference(state.config.language || 'auto')
+    setThemePreference(state.config.theme || 'auto')
+    state.binaryInfo = await invoke('get_binary_info')
+  } catch (e) {
+    state.error = translateError(e)
+  }
+  // 每次启动都停在首页，不自动进入上次连接的设备页
+  await refreshDevices(false)
+  await refreshSessions()
+}
+
+export async function refreshDevices(autoEnter = false) {
+  state.loadingDevices = true
+  state.error = ''
+  try {
+    state.devices = await invoke('list_devices')
+    const online = state.devices.filter((d) => d.state === 'device')
+    const remembered = online.find((d) => d.serial === state.config.last_device)
+    if (autoEnter && remembered) {
+      await selectDevice(remembered.serial)
+    } else if (!state.selectedSerial && online.length) {
+      state.selectedSerial = online[0].serial
+    }
+  } catch (e) {
+    state.error = translateError(e)
+  } finally {
+    state.loadingDevices = false
+  }
+}
+
+const appsInFlight = new Map()
+const CACHE_TTL_MS = 60 * 1000
+
+async function fetchApps(serial) {
+  const apps = await invoke('list_apps', { serial })
+  state.appsByDevice[serial] = apps
+  state.appsFetchedAt[serial] = Date.now()
+  if (state.selectedSerial === serial) state.apps = apps
+  return apps
+}
+
+/** 后台校验列表：有缓存时静默刷新，60 秒内不重复发起；force 时跳过节流 */
+async function revalidateApps(serial, force = false, showLoading = false) {
+  if (!serial) return
+  const inFlight = appsInFlight.get(serial)
+  if (inFlight) {
+    // 强制刷新时等待正在进行的拉取，避免用户点了没反应
+    if (force) await inFlight
+    return
+  }
+  const last = state.appsFetchedAt[serial] || 0
+  if (!force && Date.now() - last < CACHE_TTL_MS) return
+
+  const task = (async () => {
+    if (showLoading && state.selectedSerial === serial) state.loadingApps = true
+    if (state.selectedSerial === serial) state.appListUpdating = true
+    try {
+      await fetchApps(serial)
+    } catch (e) {
+      // 有缓存时静默失败，不打扰用户
+      if (!state.appsByDevice[serial]?.length) {
+        state.error = translateError(e)
+        notify({ type: 'error', text: translateError(e) })
+      }
+    } finally {
+      if (showLoading && state.selectedSerial === serial) state.loadingApps = false
+      if (state.selectedSerial === serial) state.appListUpdating = false
+    }
+  })()
+  appsInFlight.set(serial, task)
+  try {
+    await task
+  } finally {
+    appsInFlight.delete(serial)
+  }
+}
+
+/** 立即渲染内存缓存或 Rust 磁盘缓存，返回是否命中 */
+async function showCachedApps(serial) {
+  if (state.appsByDevice[serial]?.length) {
+    state.apps = state.appsByDevice[serial]
+    return true
+  }
+  try {
+    const cached = await invoke('list_apps_cached', { serial })
+    if (cached?.length) {
+      state.appsByDevice[serial] = cached
+      state.apps = cached
+      return true
+    }
+  } catch (_) { /* 静默 */ }
+  return false
+}
+
+export async function selectDevice(serial) {
+  state.selectedSerial = serial
+  state.view = 'apps'
+  state.androidVersion = 0
+  state.search = ''
+  // 先瞬时渲染缓存，再做任何 adb 调用
+  const hadCache = await showCachedApps(serial)
+  try {
+    const info = await invoke('get_device_info', { serial })
+    state.androidVersion = info.android_version
+  } catch (e) {
+    state.error = translateError(e)
+  }
+  try {
+    const cfg = { ...state.config, last_device: serial }
+    await invoke('save_config', { cfg })
+    state.config = cfg
+  } catch (_) { /* 静默 */ }
+
+  // 无缓存时显示骨架屏并强制拉取；有缓存时后台静默校验（60s 节流）
+  await revalidateApps(serial, !hadCache, !hadCache)
+}
+
+/** 手动点击刷新：强制拉取并显示 loading */
+export async function loadApps(force = false) {
+  await revalidateApps(state.selectedSerial, true, true)
+}
+
+export async function startCast(overrides = {}) {
+  if (!state.selectedSerial) {
+    state.error = t('selectDeviceFirst')
+    return false
+  }
+  state.starting = true
+  state.error = ''
+  const req = {
+    serial: state.selectedSerial,
+    mode: 'extended',
+    app: null,
+    ...overrides,
+  }
+  try {
+    const session = await invoke('start_cast', { req })
+    state.sessions = [session, ...state.sessions]
+    notify({ type: 'success', text: t('toastStarted') })
+    return true
+  } catch (e) {
+    state.error = translateError(e)
+    notify({ type: 'error', text: translateError(e) })
+    return false
+  } finally {
+    state.starting = false
+  }
+}
+
+export async function stopCast(id) {
+  try {
+    await invoke('stop_cast', { id })
+    state.sessions = state.sessions.filter((s) => s.id !== id)
+    notify({ type: 'success', text: t('toastStopped') })
+  } catch (e) {
+    notify({ type: 'error', text: translateError(e) })
+  }
+}
+
+export async function refreshSessions() {
+  try {
+    state.sessions = await invoke('list_sessions')
+  } catch (_) { /* 静默 */ }
+}
+
+export async function connectWifi(ip) {
+  try {
+    const result = await invoke('connect_device', { ip })
+    notify({ type: 'info', text: result || t('connectRequested') })
+    await refreshDevices()
+  } catch (e) {
+    notify({ type: 'error', text: translateError(e) })
+  }
+}
+
+export async function saveUiPrefs(language, theme) {
+  setLanguagePreference(language)
+  setThemePreference(theme)
+  const cfg = { ...state.config, language, theme }
+  await invoke('save_config', { cfg })
+  state.config = cfg
+}
+
+export async function enableWifi(serial) {
+  const result = await invoke('enable_wifi_device', { serial })
+  notify({ type: 'success', text: t('wifiEnabled', { ip: result }) })
+  await refreshDevices()
+}
+
+export async function saveSettings(adbPath, scrcpyPath) {
+  const cfg = { ...state.config, adb_path: adbPath, scrcpy_path: scrcpyPath }
+  await invoke('save_config', { cfg })
+  state.config = cfg
+  state.binaryInfo = await invoke('get_binary_info')
+  await refreshDevices()
+}
+
+export async function copyCommand(command) {
+  try {
+    await navigator.clipboard.writeText(command)
+    notify({ type: 'success', text: t('toastCopied') })
+  } catch (_) {
+    notify({ type: 'info', text: command })
+  }
+}
+
+export async function getEffective(packageName = null) {
+  return await invoke('get_effective_config', {
+    serial: state.selectedSerial,
+    package: packageName,
+  })
+}
+
+export async function saveLayer(layer, patch, packageName = null) {
+  const serial = state.selectedSerial
+  if (layer === 'default') {
+    await invoke('save_defaults', { values: patch })
+  } else if (layer === 'device') {
+    await invoke('save_device_config', { serial, patch })
+  } else {
+    await invoke('save_app_config', { serial, package: packageName, patch })
+  }
+  await reloadConfig()
+}
+
+export async function clearLayer(layer, packageName = null) {
+  const serial = state.selectedSerial
+  if (layer === 'device') {
+    await invoke('clear_device_config', { serial })
+  } else if (layer === 'app') {
+    await invoke('clear_app_config', { serial, package: packageName })
+  }
+  await reloadConfig()
+}
+
+export async function toggleStar(packageName) {
+  const stars = await invoke('toggle_star', {
+    serial: state.selectedSerial,
+    package: packageName,
+  })
+  state.config = { ...state.config, starred: { ...state.config.starred, [state.selectedSerial]: stars } }
+}

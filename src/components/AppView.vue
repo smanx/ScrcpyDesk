@@ -1,0 +1,134 @@
+<script setup>
+import { onMounted, onUnmounted, reactive } from 'vue'
+import { useMessage } from 'naive-ui'
+import { t, translateError } from '../i18n'
+import {
+  state, filteredStarred, filteredOthers, loadApps, startCast,
+  toggleStar, clearLayer,
+} from '../store'
+import AppTile from './AppTile.vue'
+
+const message = useMessage()
+const menu = reactive({ visible: false, x: 0, y: 0, app: null })
+
+function openMenu(event, app) {
+  menu.app = app
+  menu.x = Math.min(event.clientX, window.innerWidth - 210)
+  menu.y = Math.min(event.clientY, window.innerHeight - 150)
+  menu.visible = true
+}
+
+function closeMenu() {
+  menu.visible = false
+}
+
+function isStarred(app) {
+  return !!state.config.starred?.[state.selectedSerial]?.includes(app?.package)
+}
+
+function openConfig(layer, packageName = null, label = '') {
+  state.configDialog = { layer, packageName, label }
+  closeMenu()
+}
+
+async function clearAppConfig() {
+  if (!menu.app) return
+  try {
+    await clearLayer('app', menu.app.package)
+    message.success(t('toastClearedApp'))
+  } catch (e) {
+    message.error(translateError(e))
+  }
+  closeMenu()
+}
+
+async function starCurrent() {
+  if (!menu.app) return
+  await toggleStar(menu.app.package)
+  closeMenu()
+}
+
+onMounted(() => window.addEventListener('click', closeMenu))
+onUnmounted(() => window.removeEventListener('click', closeMenu))
+</script>
+
+<template>
+  <div class="page" @click="closeMenu">
+    <div class="apps-toolbar">
+      <n-input v-model:value="state.search" :placeholder="t('searchPlaceholder')" clearable style="max-width: 360px" />
+      <span class="apps-count">
+        {{ t('appsCount', { n: filteredStarred.length + filteredOthers.length }) }}
+        <span v-if="state.appListUpdating" class="updating-dot" :title="t('updating')"></span>
+      </span>
+      <div class="toolbar-spacer"></div>
+      <n-button secondary :loading="state.loadingApps" @click="loadApps(true)">⟳ {{ t('refreshApps') }}</n-button>
+      <n-button tertiary :loading="state.starting" @click="startCast({ mode: 'mirror', app: null })">🖥 {{ t('mirrorScreen') }}</n-button>
+    </div>
+
+    <div v-if="state.loadingApps && !state.apps.length" class="app-grid">
+      <div v-for="n in 12" :key="n" class="app-tile skeleton">
+        <div class="app-icon skeleton-icon"></div>
+        <div class="skeleton-line"></div>
+      </div>
+    </div>
+
+    <template v-else>
+      <section v-if="filteredStarred.length" class="apps-section">
+        <div class="section-label">⭐ {{ t('frequent') }} <span class="section-count">{{ filteredStarred.length }}</span></div>
+        <div class="app-grid">
+          <AppTile
+            v-for="app in filteredStarred"
+            :key="app.package"
+            :app="app"
+            :starred="true"
+            @launch="startCast({ mode: 'extended', app: $event.package })"
+            @context="openMenu"
+          />
+        </div>
+      </section>
+
+      <section class="apps-section">
+        <div class="section-label">{{ t('allApps') }} <span class="section-count">{{ filteredOthers.length }}</span></div>
+        <div v-if="filteredOthers.length" class="app-grid">
+          <AppTile
+            v-for="app in filteredOthers"
+            :key="app.package"
+            :app="app"
+            :starred="false"
+            @launch="startCast({ mode: 'extended', app: $event.package })"
+            @context="openMenu"
+          />
+        </div>
+        <div v-else class="empty-state compact">
+          {{ state.apps.length ? t('noMatch') : t('noApps') }}
+        </div>
+      </section>
+    </template>
+
+    <div class="advanced-panel">
+      <n-collapse>
+        <n-collapse-item name="advanced">
+          <template #header>
+            <div class="advanced-title">{{ t('advancedTitle') }}</div>
+          </template>
+          <div class="advanced-content">
+            <div class="config-note">{{ t('configNote') }}</div>
+            <div class="advanced-actions">
+              <n-button size="small" secondary @click="startCast({ mode: 'extended', app: null })">{{ t('startEmpty') }}</n-button>
+              <n-button size="small" secondary @click="openConfig('device')">{{ t('deviceConfig') }}</n-button>
+              <n-button size="small" secondary @click="openConfig('default')">{{ t('defaultConfig') }}</n-button>
+            </div>
+          </div>
+        </n-collapse-item>
+      </n-collapse>
+    </div>
+
+    <div v-if="state.error" class="error-text">{{ state.error }}</div>
+
+    <div v-if="menu.visible" class="context-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop>
+      <button @click="starCurrent">⭐ {{ isStarred(menu.app) ? t('menuUnstar') : t('menuStar') }}</button>
+      <button @click="openConfig('app', menu.app?.package, menu.app?.label)">⚙ {{ t('menuAppConfig') }}</button>
+      <button @click="clearAppConfig">⟲ {{ t('menuClearApp') }}</button>
+    </div>
+  </div>
+</template>

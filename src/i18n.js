@@ -1,0 +1,367 @@
+import { reactive } from 'vue'
+
+const en = {
+  settings: 'Settings',
+  notFoundScrcpy: 'scrcpy not found',
+  activeSessions: 'Active sessions',
+  copyCommand: 'Copy command',
+  stopSession: 'Stop',
+  footer: 'Powered by scrcpy + adb · Runs locally, no data uploaded',
+  cancel: 'Cancel',
+  save: 'Save',
+  saved: 'Saved',
+  refresh: 'Refresh',
+  connect: 'Connect',
+  auto: 'Auto',
+  english: 'English',
+  chinese: '中文',
+  light: 'Light',
+  dark: 'Dark',
+  followSystem: 'Follow system',
+  languageLabel: 'Language',
+  themeLabel: 'Theme',
+  binaryLabel: 'External binaries',
+  binaryHint: 'Bundled binaries are used by default. Leave empty to use them.',
+  adbPath: 'adb path',
+  scrcpyPath: 'scrcpy path',
+  pathPlaceholder: 'Empty = bundled',
+  notDetected: 'Not detected',
+  saveSettings: 'Save settings',
+  settingsSaved: 'Settings saved',
+
+  deviceTitle: 'Select a device',
+  deviceSubtitle: 'Choose a device to browse and launch apps remotely',
+  wifi: 'WiFi',
+  usb: 'USB',
+  connected: 'Connected',
+  unauthorizedHint: 'Tap "Allow" on your phone',
+  emptyTitle: 'No devices detected',
+  emptyHint: 'Connect your phone with USB debugging enabled, then refresh',
+  refreshDevices: 'Refresh devices',
+  connectWifi: 'Connect via WiFi',
+  devicesAvailable: '{n} device(s) available',
+  wifiModalTitle: 'Connect via WiFi',
+  wifiPlaceholder: 'e.g. 192.168.1.23:5555',
+  wifiHint: 'Enable wireless debugging over USB first, or use the same LAN.',
+  enableWifi: 'Enable wireless debugging',
+  wifiEnabled: 'WiFi casting enabled at {ip}',
+
+  searchPlaceholder: 'Search app name or package',
+  appsCount: '{n} apps',
+  mirrorScreen: 'Mirror',
+  frequent: 'Favorites',
+  allApps: 'All apps',
+  noMatch: 'No matching apps',
+  noApps: 'App list unavailable. Tap Refresh or check USB debugging authorization.',
+  refreshApps: 'Refresh',
+  updating: 'Updating app list in the background',
+  advancedTitle: 'Advanced options & configuration',
+  configNote: 'Priority: APP config > Device config > Defaults. Right-click an app to favorite or configure it.',
+  startEmpty: 'Start empty virtual display',
+  deviceConfig: 'Device config…',
+  defaultConfig: 'Default config…',
+  menuStar: 'Add to favorites',
+  menuUnstar: 'Remove from favorites',
+  menuAppConfig: 'App config…',
+  menuClearApp: 'Clear app overrides',
+  toastStarted: 'Casting started',
+  toastStopped: 'Session stopped',
+  toastCopied: 'Command copied',
+  toastClearedApp: 'App overrides cleared',
+  selectDeviceFirst: 'Please select a device first.',
+  connectRequested: 'Connection request sent',
+  tileHint: 'Right-click to favorite or configure',
+  sessionMirror: 'Screen mirroring',
+  sessionExtended: 'Extended display',
+  sessionExtendedApp: 'Extended display · {name}',
+
+  titleDefault: 'Default config',
+  titleDevice: 'Device config · {name}',
+  titleApp: 'App config · {name}',
+  legendDefault: 'Defaults',
+  legendDevice: 'Device',
+  legendApp: 'APP',
+  legendHint: '(dot = source of the effective value)',
+  resolution: 'Resolution',
+  ppi: 'PPI / DPI',
+  ppiHint: '0 = use the remote device pixel density; common values: 160 / 240 / 320',
+  resolutionHint: 'Remote = size and density of the controlled phone; Local = current monitor resolution of this PC',
+  sound: 'Audio',
+  quality: 'Quality',
+  bitrate: 'Bitrate (Mbps)',
+  fullscreen: 'Start fullscreen',
+  record: 'Record screen',
+  stayAwake: 'Keep awake',
+  screenOff: 'Turn phone screen off',
+  qualityNote: 'Quality defaults to "Follow resolution": no size cap, so the encoded size equals the virtual display (extended) or the phone screen (mirror). Pick a fixed value to cap encoding size.',
+  clearLayer: 'Clear overrides',
+  clearDone: 'Overrides cleared',
+  optionResDevice: 'Remote (controlled)',
+  optionResLocal: 'Local (controller)',
+  optionRes720: '720 × 1280 (portrait)',
+  optionRes1080: '1080 × 1920 (FHD portrait)',
+  optionRes1280: '1280 × 720 (landscape)',
+  optionRes1920: '1920 × 1080 (FHD landscape)',
+  optionRes2560: '2560 × 1440 (2K landscape)',
+  optionResCustom: 'Custom size…',
+  optionAudioDevice: 'Phone only',
+  optionAudioComputer: 'PC only',
+  optionAudioBoth: 'Both',
+  optionQualityAuto: 'Follow resolution (default)',
+  optionQualityLow: 'Smooth (800)',
+  optionQualityMedium: 'Balanced (1280)',
+  optionQualityHigh: 'High (1920)',
+  width: 'Width',
+  height: 'Height',
+  pixels: 'px',
+}
+
+const zh = {
+  settings: '设置',
+  notFoundScrcpy: '未找到 scrcpy',
+  activeSessions: '运行中的会话',
+  copyCommand: '复制命令',
+  stopSession: '结束',
+  footer: '基于 scrcpy + adb · 本地运行，不上传任何数据',
+  cancel: '取消',
+  save: '保存',
+  saved: '已保存',
+  refresh: '刷新',
+  connect: '连接',
+  auto: '自动',
+  english: 'English',
+  chinese: '中文',
+  light: '浅色',
+  dark: '深色',
+  followSystem: '跟随系统',
+  languageLabel: '语言',
+  themeLabel: '主题',
+  binaryLabel: '外部二进制',
+  binaryHint: '默认使用随应用附带的版本。留空即使用自带版本。',
+  adbPath: 'adb 路径',
+  scrcpyPath: 'scrcpy 路径',
+  pathPlaceholder: '留空 = 随应用附带',
+  notDetected: '未检测到',
+  saveSettings: '保存设置',
+  settingsSaved: '设置已保存',
+
+  deviceTitle: '选择设备',
+  deviceSubtitle: '选择一台设备后，即可查看应用并远程启动',
+  wifi: 'WiFi',
+  usb: 'USB',
+  connected: '已连接',
+  unauthorizedHint: '请在手机上点击「允许」',
+  emptyTitle: '未检测到设备',
+  emptyHint: '插入手机并开启「USB 调试」，然后点击刷新',
+  refreshDevices: '刷新设备',
+  connectWifi: '连接 WiFi 设备',
+  devicesAvailable: '{n} 台设备可用',
+  wifiModalTitle: '连接 WiFi 设备',
+  wifiPlaceholder: '例如 192.168.1.23:5555',
+  wifiHint: '设备需先通过 USB 开启无线调试，或使用同一局域网。',
+  enableWifi: '开启无线调试',
+  wifiEnabled: '已启用无线投屏：{ip}',
+
+  searchPlaceholder: '搜索应用名称或包名',
+  appsCount: '共 {n} 个应用',
+  mirrorScreen: '镜像',
+  frequent: '常用',
+  allApps: '全部应用',
+  noMatch: '没有匹配的应用',
+  noApps: '未获取到应用列表，点击「刷新」重试或检查 USB 调试授权',
+  refreshApps: '刷新',
+  updating: '正在后台更新应用列表',
+  advancedTitle: '高级选项与配置',
+  configNote: '配置优先级：APP 配置 > 设备配置 > 默认配置。右键 App 可收藏或单独配置。',
+  startEmpty: '启动空扩展屏',
+  deviceConfig: '设备配置…',
+  defaultConfig: '默认配置…',
+  menuStar: '收藏',
+  menuUnstar: '取消收藏',
+  menuAppConfig: '应用配置…',
+  menuClearApp: '清除应用覆盖',
+  toastStarted: '投屏已启动',
+  toastStopped: '会话已停止',
+  toastCopied: '命令已复制',
+  toastClearedApp: '已清除该应用的独立配置',
+  selectDeviceFirst: '请先选择一台设备。',
+  connectRequested: '已发送连接请求',
+  tileHint: '右键可收藏或配置',
+  sessionMirror: '镜像投屏',
+  sessionExtended: '扩展投屏',
+  sessionExtendedApp: '扩展投屏 · {name}',
+
+  titleDefault: '默认配置',
+  titleDevice: '设备配置 · {name}',
+  titleApp: '应用配置 · {name}',
+  legendDefault: '默认层',
+  legendDevice: '设备层',
+  legendApp: 'APP 层',
+  legendHint: '（色点表示当前生效值的来源）',
+  resolution: '分辨率',
+  ppi: 'PPI / DPI',
+  ppiHint: '0 = 使用远端设备的像素密度；常用 160 / 240 / 320',
+  resolutionHint: '远端 = 被控端手机的屏幕尺寸/密度；本地 = 启动时读取控制端当前显示器分辨率',
+  sound: '声音',
+  quality: '清晰度',
+  bitrate: '码率 (Mbps)',
+  fullscreen: '全屏启动',
+  record: '开始录屏',
+  stayAwake: '保持唤醒',
+  screenOff: '关闭手机屏幕',
+  qualityNote: '清晰度默认「跟随分辨率」：不限制编码尺寸，扩展投屏时画面尺寸等于虚拟屏分辨率、镜像投屏时等于手机原分辨率；选固定值会限制编码尺寸上限。',
+  clearLayer: '清除本层覆盖',
+  clearDone: '本层覆盖已清除',
+  optionResDevice: '远端（被控端）',
+  optionResLocal: '本地（控制端）',
+  optionRes720: '720 × 1280（手机竖屏）',
+  optionRes1080: '1080 × 1920（全高清竖屏）',
+  optionRes1280: '1280 × 720（横屏）',
+  optionRes1920: '1920 × 1080（全高清横屏）',
+  optionRes2560: '2560 × 1440（2K 横屏）',
+  optionResCustom: '自定义宽高…',
+  optionAudioDevice: '只在手机',
+  optionAudioComputer: '只在电脑',
+  optionAudioBoth: '两端都响',
+  optionQualityAuto: '跟随分辨率（默认）',
+  optionQualityLow: '流畅（800）',
+  optionQualityMedium: '均衡（1280）',
+  optionQualityHigh: '高清（1920）',
+  width: '宽',
+  height: '高',
+  pixels: '像素',
+}
+
+const backendErrors = {
+  '未找到 adb。请在设置中指定路径，或运行 npm run binaries。': 'adb not found. Set a custom path in Settings or run npm run binaries.',
+  '未找到 adb。': 'adb not found.',
+  '未找到 scrcpy。请运行 npm run binaries 或在设置中指定路径。': 'scrcpy not found. Run npm run binaries or set a custom path in Settings.',
+  '扩展投屏需要 scrcpy 3.0 或以上版本，请更新二进制。': 'Extended casting requires scrcpy 3.0 or newer. Please update the binaries.',
+  '两端同时发声需要 Android 13 或以上版本。': 'Audio on both ends requires Android 13 or newer.',
+  '该设备无法捕获音频，请选择「只在手机发声」。': 'This device cannot capture audio. Please select "Phone only".',
+  '未获取到应用列表。请确认设备已连接且 USB 调试已授权。': 'No app list available. Check the connection and USB debugging authorization.',
+  '请先选择一台设备。': 'Please select a device first.',
+  '会话不存在或已结束': 'Session not found or already stopped',
+  '无法创建日志目录': 'Failed to create log directory',
+  '无法创建日志文件': 'Failed to create log file',
+  '启动 scrcpy 失败': 'Failed to start scrcpy',
+  '会话状态锁定失败': 'Failed to lock session state',
+  'ScrcpyDesk 启动失败': 'Failed to start ScrcpyDesk',
+  '开启 TCP 模式失败': 'Failed to enable TCP mode',
+  '未获取到设备 IP，请确认手机已连接 WiFi 网络。': 'Could not get the device IP. Make sure the phone is connected to WiFi.',
+  '连接 WiFi 失败': 'Failed to connect over WiFi',
+}
+
+export const localeState = reactive({ language: 'auto', current: 'en' })
+
+export function detectLanguage() {
+  const candidates = [navigator.language, ...(navigator.languages || [])]
+  return candidates.some((lang) => lang && lang.toLowerCase().startsWith('zh')) ? 'zh' : 'en'
+}
+
+export function setLanguagePreference(preference) {
+  localeState.language = preference || 'auto'
+  localeState.current = localeState.language === 'auto' ? detectLanguage() : localeState.language
+  document.documentElement.lang = localeState.current
+}
+
+export function toggleLanguage() {
+  setLanguagePreference(localeState.current === 'en' ? 'zh' : 'en')
+  return localeState.current
+}
+
+export function t(key, vars = {}) {
+  let text = messages[localeState.current]?.[key] ?? en[key] ?? key
+  for (const [name, value] of Object.entries(vars)) {
+    text = text.replaceAll(`{${name}}`, String(value))
+  }
+  return text
+}
+
+export function translateError(error) {
+  const text = String(error)
+  if (localeState.current === 'zh') return text
+  if (backendErrors[text]) return backendErrors[text]
+  for (const [prefix, english] of Object.entries(backendErrors)) {
+    if (text.startsWith(prefix)) {
+      const rest = text.slice(prefix.length)
+      return english + rest
+    }
+  }
+  return text
+}
+
+const CJK_PATTERN = /[\u3400-\u9fff\uf900-\ufaff]/
+const LATIN_PATTERN = /[A-Za-z]{2,}/
+
+// 纯中文应用名在英文界面下的常用英文名（设备只返回单一语言的名称时兜底）
+const ENGLISH_APP_NAMES = {
+  哔哩哔哩: 'Bilibili',
+  微信: 'WeChat',
+  抖音: 'Douyin',
+  支付宝: 'Alipay',
+  淘宝: 'Taobao',
+  高德地图: 'Amap',
+  腾讯视频: 'Tencent Video',
+  爱奇艺: 'iQIYI',
+  优酷: 'Youku',
+  网易云音乐: 'NetEase Cloud Music',
+  QQ音乐: 'QQ Music',
+  设置: 'Settings',
+  相机: 'Camera',
+  相册: 'Gallery',
+  电话: 'Phone',
+  短信: 'Messages',
+  浏览器: 'Browser',
+  时钟: 'Clock',
+  计算器: 'Calculator',
+  文件管理: 'Files',
+  蓝牙: 'Bluetooth',
+  百度网盘: 'Baidu Netdisk',
+  应用宝: 'MyApp',
+}
+
+function hasCjk(text) {
+  return CJK_PATTERN.test(text)
+}
+
+function hasLatin(text) {
+  return LATIN_PATTERN.test(text)
+}
+
+/** 双语应用名按当前界面语言取显示名（如「微信 (WeChat)」/「Firefox 火狐」） */
+export function appLabel(raw, fallback = '') {
+  const label = String(raw || fallback || '')
+  if (!label) return ''
+  const language = localeState.current
+
+  const paren = label.match(/^(.*?)\s*[（(]([^（）()]+)[）)]\s*$/)
+  if (paren) {
+    const main = paren[1].trim()
+    const inner = paren[2].trim()
+    if (hasCjk(main) && !hasCjk(inner) && hasLatin(inner)) {
+      return language === 'en' ? inner : main
+    }
+    if (!hasCjk(main) && hasLatin(main) && hasCjk(inner)) {
+      return language === 'zh' ? inner : main
+    }
+  }
+
+  let match = label.match(/^([A-Za-z][A-Za-z0-9 .&_-]*?)\s+(.+)$/)
+  if (match && hasCjk(match[2]) && hasLatin(match[1])) {
+    return language === 'en' ? match[1].trim() : match[2].trim()
+  }
+
+  match = label.match(/^(.+?)\s+([A-Za-z][A-Za-z0-9 .&_-]*)$/)
+  if (match && hasCjk(match[1]) && hasLatin(match[2])) {
+    return language === 'zh' ? match[1].trim() : match[2].trim()
+  }
+
+  if (language === 'en' && hasCjk(label)) {
+    return ENGLISH_APP_NAMES[label] || label
+  }
+
+  return label
+}
+
+const messages = { en, zh }
