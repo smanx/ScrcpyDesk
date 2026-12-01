@@ -295,7 +295,8 @@ async fn start_cast(
             adb::ensure_root(&adb_bin, &req.serial)?;
         }
 
-        let mut session = sessions.start(&app, &scrcpy, &req, values)?;
+        let adb_for_retry = if adb_bin.as_os_str().is_empty() { None } else { Some(adb_bin.as_path()) };
+        let mut session = sessions.start(&app, &scrcpy, adb_for_retry, &req, values)?;
         {
             let mut cfg = config.lock().unwrap();
             cfg.last_device = req.serial.clone();

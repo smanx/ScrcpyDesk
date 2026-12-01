@@ -1,3 +1,4 @@
+use crate::adb;
 use crate::config::{self, ConfigValues};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -180,6 +181,7 @@ impl SessionManager {
         &self,
         app: &AppHandle,
         scrcpy: &Path,
+        adb: Option<&Path>,
         req: &CastRequest,
         cfg: &ConfigValues,
     ) -> Result<SessionInfo, String> {
@@ -189,7 +191,8 @@ impl SessionManager {
         let log_path = log_dir.join(format!("{}.log", id));
 
         let mut args = build_args(app, req, cfg, None);
-        let mut retried = false;
+        let mut retried_audio = false;
+        let mut retried_root = false;
 
         // 启动后短暂观察：部分设备（尤其模拟器）没有 opus 编码器，会立刻崩溃。
         // 此时自动降级为 aac 重试；仍失败则把日志作为错误返回，避免界面“没反应”。
@@ -218,13 +221,27 @@ impl SessionManager {
 
             let log = fs::read_to_string(&log_path).unwrap_or_default();
             let opus_missing = log.contains("audio/opus") || log.contains("default audio encoder for opus");
-            if opus_missing && !retried {
+            if opus_missing && !retried_audio {
                 let _ = child.kill();
                 let _ = child.wait();
-                retried = true;
+                retried_audio = true;
                 args = build_args(app, req, cfg, Some("aac"));
                 continue;
             }
+
+            // Android 13+ 创建 trusted 虚拟屏需要 ADD_TRUSTED_DISPLAY 权限；
+            // 让 adbd 以 root 运行后原样重试一次（模拟器/可 root 设备有效）。
+            let needs_root = log.contains("ADD_TRUSTED_DISPLAY");
+            if needs_root && !retried_root {
+                let _ = child.kill();
+                let _ = child.wait();
+                retried_root = true;
+                if let Some(adb) = adb {
+                    adb::ensure_root(adb, &req.serial)?;
+                    continue;
+                }
+            }
+
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!("scrcpy 启动后立即退出。日志:\n{}", log.trim()));
