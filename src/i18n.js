@@ -245,6 +245,7 @@ const backendErrors = {
   '无法创建日志目录': 'Failed to create log directory',
   '无法创建日志文件': 'Failed to create log file',
   '启动 scrcpy 失败': 'Failed to start scrcpy',
+  'scrcpy 启动后立即退出。日志:': 'scrcpy exited immediately. Log:',
   '会话状态锁定失败': 'Failed to lock session state',
   'ScrcpyDesk 启动失败': 'Failed to start ScrcpyDesk',
   '开启 TCP 模式失败': 'Failed to enable TCP mode',

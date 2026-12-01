@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 
 #[cfg(windows)]
@@ -106,8 +106,17 @@ fn extended_args(app: &AppHandle, cfg: &ConfigValues) -> Vec<String> {
     extended_args_for(&resolution, cfg.dpi, cfg.flex)
 }
 
-fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues) -> Vec<String> {
+fn audio_codec_args(codec: Option<&str>) -> Vec<String> {
+    match codec {
+        Some(codec) => vec!["--audio-codec".into(), codec.into()],
+        None => Vec::new(),
+    }
+}
+
+fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_codec: Option<&str>) -> Vec<String> {
     let mut args = vec!["-s".to_string(), req.serial.clone()];
+
+    args.extend(audio_codec_args(audio_codec));
 
     args.extend(quality_args(&cfg.quality));
     args.extend(["-b".into(), format!("{}M", cfg.bitrate.max(1))]);
@@ -174,22 +183,52 @@ impl SessionManager {
         req: &CastRequest,
         cfg: &ConfigValues,
     ) -> Result<SessionInfo, String> {
-        let args = build_args(app, req, cfg);
         let id = format!("{}", now_ms());
         let log_dir = config::data_dir(app).join("logs");
         fs::create_dir_all(&log_dir).map_err(|e| format!("无法创建日志目录: {}", e))?;
         let log_path = log_dir.join(format!("{}.log", id));
-        let log_file = File::create(&log_path).map_err(|e| format!("无法创建日志文件: {}", e))?;
 
-        let mut cmd = Command::new(scrcpy);
-        cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::from(log_file));
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        let mut args = build_args(app, req, cfg, None);
+        let mut retried = false;
 
-        let child = cmd.spawn().map_err(|e| {
+        // 启动后短暂观察：部分设备（尤其模拟器）没有 opus 编码器，会立刻崩溃。
+        // 此时自动降级为 aac 重试；仍失败则把日志作为错误返回，避免界面“没反应”。
+        let child = loop {
+            let log_file = File::create(&log_path).map_err(|e| format!("无法创建日志文件: {}", e))?;
+            let mut cmd = Command::new(scrcpy);
+            cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::from(log_file));
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+
+            let mut child = cmd.spawn().map_err(|e| {
+                let log = fs::read_to_string(&log_path).unwrap_or_default();
+                format!("启动 scrcpy 失败: {}\n{}", e, log)
+            })?;
+
+            let mut exited = false;
+            for _ in 0..20 {
+                match child.try_wait() {
+                    Ok(Some(_)) | Err(_) => { exited = true; break; }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                }
+            }
+            if !exited {
+                break child;
+            }
+
             let log = fs::read_to_string(&log_path).unwrap_or_default();
-            format!("启动 scrcpy 失败: {}\n{}", e, log)
-        })?;
+            let opus_missing = log.contains("audio/opus") || log.contains("default audio encoder for opus");
+            if opus_missing && !retried {
+                let _ = child.kill();
+                let _ = child.wait();
+                retried = true;
+                args = build_args(app, req, cfg, Some("aac"));
+                continue;
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("scrcpy 启动后立即退出。日志:\n{}", log.trim()));
+        };
 
         // 保持语言无关：前端根据 mode/app 生成对应语言的会话标题
         let label = req.mode.clone();
@@ -275,6 +314,12 @@ mod tests {
         assert_eq!(quality_args("low"), vec!["-m", "800"]);
         assert_eq!(quality_args("medium"), vec!["-m", "1280"]);
         assert_eq!(quality_args("high"), vec!["-m", "1920"]);
+    }
+
+    #[test]
+    fn audio_codec_fallback_is_encoded() {
+        assert!(audio_codec_args(None).is_empty());
+        assert_eq!(audio_codec_args(Some("aac")), vec!["--audio-codec", "aac"]);
     }
 
     #[test]

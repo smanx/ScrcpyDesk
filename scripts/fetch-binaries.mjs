@@ -115,11 +115,11 @@ async function main() {
       if (serverSrc) copyInto(serverSrc, targetDir, 'scrcpy-server')
       copyInto(adbSrc, targetDir, `adb${plan.exe}`)
 
-      if (plan.os === 'windows') {
-        for (const entry of readdirSync(dirname(scrcpySrc))) {
-          if (entry.toLowerCase().endsWith('.dll')) {
-            copyFileSync(join(dirname(scrcpySrc), entry), join(targetDir, entry))
-          }
+      // 窗口图标等资源：所有平台都需要（scrcpy.png / disconnected.png）
+      for (const entry of readdirSync(dirname(scrcpySrc))) {
+        const lower = entry.toLowerCase()
+        if (lower.endsWith('.png') || (plan.os === 'windows' && lower.endsWith('.dll'))) {
+          copyFileSync(join(dirname(scrcpySrc), entry), join(targetDir, entry))
         }
       }
 
