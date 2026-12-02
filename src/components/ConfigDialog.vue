@@ -47,11 +47,12 @@ const fields = computed(() => [
   { key: 'lock_on_close', labelKey: 'lockOnClose', type: 'switch', hintKey: 'lockOnCloseHint' },
   { key: 'restore_backlight', labelKey: 'restoreBacklight', type: 'switch', hintKey: 'restoreBacklightHint' },
   { key: 'auto_reconnect', labelKey: 'autoReconnect', type: 'switch', hintKey: 'autoReconnectHint' },
+  { key: 'hide_app_on_close', labelKey: 'hideAppOnClose', type: 'switch', hintKey: 'hideAppOnCloseHint' },
 ])
 const trackedKeys = [
   'audio_mode', 'quality', 'bitrate', 'fullscreen', 'record',
   'stay_awake', 'screen_off', 'lock_on_close', 'restore_backlight',
-  'auto_reconnect', 'resolution', 'flex', 'dpi',
+  'auto_reconnect', 'hide_app_on_close', 'resolution', 'flex', 'dpi',
 ]
 
 const form = reactive({})

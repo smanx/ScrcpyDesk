@@ -177,6 +177,15 @@ pub fn lock_device(adb: &Path, serial: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 会话结束后清掉被移到主屏的应用，避免它出现在手机屏幕上
+pub fn force_stop_app(adb: &Path, serial: &str, package: &str) -> Result<(), String> {
+    let output = run_output(adb, &["-s", serial, "shell", "am", "force-stop", package]);
+    if output.to_lowercase().contains("error") {
+        return Err(format!("结束应用失败: {}", output.trim()));
+    }
+    Ok(())
+}
+
 pub fn connect(adb: &Path, ip: &str) -> String {
     let addr = if ip.contains(':') { ip.to_string() } else { format!("{}:5555", ip) };
     run_output(adb, &["connect", &addr]).trim().to_string()

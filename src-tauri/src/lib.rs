@@ -168,6 +168,27 @@ async fn list_devices(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<
 }
 
 #[tauri::command]
+async fn force_stop_app(
+    app: AppHandle,
+    serial: String,
+    package: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        adb::force_stop_app(&path, &serial, &package)
+    })
+    .await?
+}
+
+#[tauri::command]
 fn focus_session(pid: u32) -> bool {
     window_focus::focus_pid(pid)
 }
@@ -371,6 +392,7 @@ pub fn run() {
             enable_wifi_device,
             lock_device,
             focus_session,
+            force_stop_app,
             list_apps_cached,
             list_apps,
             start_cast,

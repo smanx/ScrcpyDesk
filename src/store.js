@@ -258,6 +258,19 @@ export async function startCast(overrides = {}) {
 const manualStops = new Set()
 const reconnectKeys = new Set()
 
+async function hideAppAfterCast(serial, packageName) {
+  if (!packageName) return
+  try {
+    const live = await invoke('list_sessions')
+    // 同一 App 还有其他投屏时不能结束它，否则会误杀另一个窗口
+    if (live.some((s) => s.serial === serial && s.app === packageName)) return
+    const effective = await invoke('get_effective_config', { serial, package: packageName })
+    if (effective.values.hide_app_on_close) {
+      await invoke('force_stop_app', { serial, package: packageName })
+    }
+  } catch (_) { /* 静默 */ }
+}
+
 async function lockIfLastSession(serial, packageName = null) {
   // 稍等一下，让另一个会话的状态在后端稳定下来
   await new Promise((resolve) => setTimeout(resolve, 400))
@@ -283,7 +296,10 @@ export async function stopCast(id) {
     await invoke('stop_cast', { id })
     const stopped = state.sessions.find((s) => s.id === id)
     state.sessions = state.sessions.filter((s) => s.id !== id)
-    if (stopped) await lockIfLastSession(stopped.serial, stopped.app)
+    if (stopped) {
+      await hideAppAfterCast(stopped.serial, stopped.app)
+      await lockIfLastSession(stopped.serial, stopped.app)
+    }
     notify({ type: 'success', text: t('toastStopped') })
   } catch (e) {
     notify({ type: 'error', text: translateError(e) })
@@ -312,8 +328,12 @@ export async function refreshSessions() {
         })
         if (effective.values.auto_reconnect) {
           const reconnected = await startCast({ mode: lost.mode, app: lost.app })
-          if (!reconnected) await lockIfLastSession(lost.serial, lost.app)
+          if (!reconnected) {
+            await hideAppAfterCast(lost.serial, lost.app)
+            await lockIfLastSession(lost.serial, lost.app)
+          }
         } else {
+          await hideAppAfterCast(lost.serial, lost.app)
           await lockIfLastSession(lost.serial, lost.app)
         }
       } catch (_) { /* 静默 */ } finally {

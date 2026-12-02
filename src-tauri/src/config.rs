@@ -22,6 +22,7 @@ pub struct ConfigValues {
     pub lock_on_close: bool,
     pub restore_backlight: bool,
     pub auto_reconnect: bool,
+    pub hide_app_on_close: bool,
 }
 
 impl Default for ConfigValues {
@@ -40,6 +41,7 @@ impl Default for ConfigValues {
             lock_on_close: false,
             restore_backlight: true,
             auto_reconnect: false,
+            hide_app_on_close: true,
         }
     }
 }
@@ -74,6 +76,8 @@ pub struct ConfigPatch {
     pub restore_backlight: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_reconnect: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_app_on_close: Option<bool>,
 }
 
 impl ConfigPatch {
@@ -92,6 +96,7 @@ impl ConfigPatch {
         if let Some(v) = self.lock_on_close { values.lock_on_close = v; sources.insert("lock_on_close".into(), source.into()); }
         if let Some(v) = self.restore_backlight { values.restore_backlight = v; sources.insert("restore_backlight".into(), source.into()); }
         if let Some(v) = self.auto_reconnect { values.auto_reconnect = v; sources.insert("auto_reconnect".into(), source.into()); }
+        if let Some(v) = self.hide_app_on_close { values.hide_app_on_close = v; sources.insert("hide_app_on_close".into(), source.into()); }
     }
 
     /// 合并另一层的覆盖（同字段以新值为准）
@@ -109,6 +114,7 @@ impl ConfigPatch {
         if other.lock_on_close.is_some() { self.lock_on_close = other.lock_on_close; }
         if other.restore_backlight.is_some() { self.restore_backlight = other.restore_backlight; }
         if other.auto_reconnect.is_some() { self.auto_reconnect = other.auto_reconnect; }
+        if other.hide_app_on_close.is_some() { self.hide_app_on_close = other.hide_app_on_close; }
     }
 }
 
@@ -162,7 +168,7 @@ pub struct EffectiveConfig {
 pub fn resolve(cfg: &AppConfigStore, serial: &str, package: Option<&str>) -> EffectiveConfig {
     let mut values = cfg.defaults.clone();
     let mut sources = HashMap::new();
-    for key in ["audio_mode", "quality", "resolution", "flex", "dpi", "bitrate", "fullscreen", "record", "stay_awake", "screen_off", "lock_on_close", "restore_backlight", "auto_reconnect"] {
+    for key in ["audio_mode", "quality", "resolution", "flex", "dpi", "bitrate", "fullscreen", "record", "stay_awake", "screen_off", "lock_on_close", "restore_backlight", "auto_reconnect", "hide_app_on_close"] {
         sources.insert(key.to_string(), "default".to_string());
     }
     if let Some(patch) = cfg.devices.get(serial) {
@@ -221,6 +227,7 @@ fn migrate(value: &Value) -> AppConfigStore {
         lock_on_close: get_bool(value, "lock_on_close", false),
         restore_backlight: get_bool(value, "restore_backlight", true),
         auto_reconnect: get_bool(value, "auto_reconnect", false),
+        hide_app_on_close: get_bool(value, "hide_app_on_close", true),
     };
     cfg
 }
