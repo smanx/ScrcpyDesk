@@ -305,6 +305,7 @@ const backendErrors = {
   '系统版本不支持': 'Unsupported Android version',
   '关闭屏幕失败': 'Failed to turn off the screen',
   '结束应用失败': 'Failed to stop the app',
+  '加白名单失败': 'Failed to whitelist the app',
   '会话状态锁定失败': 'Failed to lock session state',
   'ScrcpyDesk 启动失败': 'Failed to start ScrcpyDesk',
   '开启 TCP 模式失败': 'Failed to enable TCP mode',

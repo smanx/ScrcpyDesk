@@ -375,6 +375,15 @@ async fn start_cast(
             }
         }
 
+        // 扩展投屏：先把目标 App 加入 deviceidle 白名单，防止 Android/厂商省电策略冻结它
+        if req.mode == "extended" {
+            if let Some(pkg) = &req.app {
+                if !pkg.trim().is_empty() && !adb_bin.as_os_str().is_empty() {
+                    let _ = adb::whitelist_app(&adb_bin, &req.serial, pkg);
+                }
+            }
+        }
+
         let mut session = sessions
             .start(&app, &scrcpy, &req, values)
             .map_err(cast_error)?;

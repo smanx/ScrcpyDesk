@@ -177,6 +177,19 @@ pub fn lock_device(adb: &Path, serial: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 把 App 加入 deviceidle 白名单，避免 Android/厂商省电策略冻结虚拟屏上的应用
+pub fn whitelist_app(adb: &Path, serial: &str, package: &str) -> Result<(), String> {
+    let entry = format!("+{}", package);
+    let output = run_output(
+        adb,
+        &["-s", serial, "shell", "dumpsys", "deviceidle", "whitelist", &entry],
+    );
+    if output.to_lowercase().contains("error") {
+        return Err(format!("加白名单失败: {}", output.trim()));
+    }
+    Ok(())
+}
+
 /// 读取设备电源/屏幕状态，用于会话关闭诊断
 pub fn power_state(adb: &Path, serial: &str) -> String {
     let power = run_output(adb, &["-s", serial, "shell", "dumpsys", "power"]);
