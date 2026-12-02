@@ -157,14 +157,11 @@ fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_code
         args.extend(extended_args(app, cfg));
         // 关闭虚拟屏时把应用移到主屏而不是销毁，避免影响同设备上的其他虚拟屏
         args.push("--no-vd-destroy-content".into());
-        // 扩展投屏用 --keep-active（周期性用户活动，不改全局设置），
-        // 避免多个虚拟屏同时写 stay_on_while_plugged_in 互相冲突
-        if cfg.stay_awake {
-            if req.mode == "extended" {
-                args.push("--keep-active".into());
-            } else {
-                args.push("--stay-awake".into());
-            }
+        // 唤醒策略：keep-active（官方推荐，不改全局设置）/ stay-awake / 不设置
+        match cfg.wake_mode.as_str() {
+            "keep_active" => args.push("--keep-active".into()),
+            "stay_awake" => args.push("--stay-awake".into()),
+            _ => {}
         }
         if cfg.screen_off {
             args.push("--turn-screen-off".into());

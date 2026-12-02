@@ -33,6 +33,11 @@ const qualityOptions = computed(() => [
   { label: t('optionQualityMedium'), value: 'medium' },
   { label: t('optionQualityHigh'), value: 'high' },
 ])
+const wakeOptions = computed(() => [
+  { label: t('wakeKeepActive'), value: 'keep_active' },
+  { label: t('wakeStayAwake'), value: 'stay_awake' },
+  { label: t('wakeNone'), value: 'none' },
+])
 
 // 注意：模板不会自动展开普通对象里的 ref，所以选项必须在 computed 里取 .value
 const fields = computed(() => [
@@ -41,7 +46,7 @@ const fields = computed(() => [
   { key: 'bitrate', labelKey: 'bitrate', type: 'slider' },
   { key: 'fullscreen', labelKey: 'fullscreen', type: 'switch' },
   { key: 'record', labelKey: 'record', type: 'switch' },
-  { key: 'stay_awake', labelKey: 'stayAwake', type: 'switch' },
+  { key: 'wake_mode', labelKey: 'wakeMode', type: 'select', options: wakeOptions.value },
   { key: 'screen_off', labelKey: 'screenOff', type: 'switch' },
   { key: 'disconnect_section', labelKey: 'disconnectActions', type: 'section' },
   { key: 'lock_on_close', labelKey: 'lockOnClose', type: 'switch', hintKey: 'lockOnCloseHint' },
@@ -51,7 +56,7 @@ const fields = computed(() => [
 ])
 const trackedKeys = [
   'audio_mode', 'quality', 'bitrate', 'fullscreen', 'record',
-  'stay_awake', 'screen_off', 'lock_on_close', 'restore_backlight',
+  'wake_mode', 'screen_off', 'lock_on_close', 'restore_backlight',
   'auto_reconnect', 'hide_app_on_close', 'resolution', 'flex', 'dpi',
 ]
 

@@ -18,6 +18,7 @@ pub struct ConfigValues {
     pub fullscreen: bool,
     pub record: bool,
     pub stay_awake: bool,
+    pub wake_mode: String,
     pub screen_off: bool,
     pub lock_on_close: bool,
     pub restore_backlight: bool,
@@ -37,6 +38,7 @@ impl Default for ConfigValues {
             fullscreen: false,
             record: false,
             stay_awake: true,
+            wake_mode: "keep_active".into(),
             screen_off: false,
             lock_on_close: false,
             restore_backlight: true,
@@ -69,6 +71,8 @@ pub struct ConfigPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stay_awake: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub wake_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub screen_off: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lock_on_close: Option<bool>,
@@ -92,6 +96,7 @@ impl ConfigPatch {
         if let Some(v) = self.fullscreen { values.fullscreen = v; sources.insert("fullscreen".into(), source.into()); }
         if let Some(v) = self.record { values.record = v; sources.insert("record".into(), source.into()); }
         if let Some(v) = self.stay_awake { values.stay_awake = v; sources.insert("stay_awake".into(), source.into()); }
+        if let Some(v) = &self.wake_mode { values.wake_mode = v.clone(); sources.insert("wake_mode".into(), source.into()); }
         if let Some(v) = self.screen_off { values.screen_off = v; sources.insert("screen_off".into(), source.into()); }
         if let Some(v) = self.lock_on_close { values.lock_on_close = v; sources.insert("lock_on_close".into(), source.into()); }
         if let Some(v) = self.restore_backlight { values.restore_backlight = v; sources.insert("restore_backlight".into(), source.into()); }
@@ -110,6 +115,7 @@ impl ConfigPatch {
         if other.fullscreen.is_some() { self.fullscreen = other.fullscreen; }
         if other.record.is_some() { self.record = other.record; }
         if other.stay_awake.is_some() { self.stay_awake = other.stay_awake; }
+        if other.wake_mode.is_some() { self.wake_mode = other.wake_mode.clone(); }
         if other.screen_off.is_some() { self.screen_off = other.screen_off; }
         if other.lock_on_close.is_some() { self.lock_on_close = other.lock_on_close; }
         if other.restore_backlight.is_some() { self.restore_backlight = other.restore_backlight; }
@@ -143,7 +149,7 @@ pub struct AppConfigStore {
 impl Default for AppConfigStore {
     fn default() -> Self {
         Self {
-            version: 4,
+            version: 5,
             defaults: ConfigValues::default(),
             devices: HashMap::new(),
             apps: HashMap::new(),
@@ -168,7 +174,7 @@ pub struct EffectiveConfig {
 pub fn resolve(cfg: &AppConfigStore, serial: &str, package: Option<&str>) -> EffectiveConfig {
     let mut values = cfg.defaults.clone();
     let mut sources = HashMap::new();
-    for key in ["audio_mode", "quality", "resolution", "flex", "dpi", "bitrate", "fullscreen", "record", "stay_awake", "screen_off", "lock_on_close", "restore_backlight", "auto_reconnect", "hide_app_on_close"] {
+    for key in ["audio_mode", "quality", "resolution", "flex", "dpi", "bitrate", "fullscreen", "record", "stay_awake", "wake_mode", "screen_off", "lock_on_close", "restore_backlight", "auto_reconnect", "hide_app_on_close"] {
         sources.insert(key.to_string(), "default".to_string());
     }
     if let Some(patch) = cfg.devices.get(serial) {
@@ -223,6 +229,7 @@ fn migrate(value: &Value) -> AppConfigStore {
         fullscreen: get_bool(value, "fullscreen", false),
         record: get_bool(value, "record", false),
         stay_awake: get_bool(value, "stay_awake", true),
+        wake_mode: if get_bool(value, "stay_awake", true) { "keep_active".into() } else { "none".into() },
         screen_off: get_bool(value, "screen_off", false),
         lock_on_close: get_bool(value, "lock_on_close", false),
         restore_backlight: get_bool(value, "restore_backlight", true),
@@ -247,6 +254,29 @@ fn upgrade(cfg: &mut AppConfigStore) {
             cfg.defaults.resolution = "local".into();
         }
         cfg.version = 4;
+    }
+    if cfg.version < 5 {
+        // 旧的 stay_awake 映射到新的唤醒策略：false -> none，true -> keep_active
+        if !cfg.defaults.stay_awake {
+            cfg.defaults.wake_mode = "none".into();
+        }
+        for patch in cfg.devices.values_mut() {
+            if patch.wake_mode.is_none() {
+                if let Some(false) = patch.stay_awake {
+                    patch.wake_mode = Some("none".into());
+                }
+            }
+        }
+        for apps in cfg.apps.values_mut() {
+            for patch in apps.values_mut() {
+                if patch.wake_mode.is_none() {
+                    if let Some(false) = patch.stay_awake {
+                        patch.wake_mode = Some("none".into());
+                    }
+                }
+            }
+        }
+        cfg.version = 5;
     }
 }
 
@@ -312,7 +342,7 @@ mod tests {
         upgrade(&mut cfg);
         assert_eq!(cfg.defaults.quality, "auto");
         assert_eq!(cfg.defaults.resolution, "local");
-        assert_eq!(cfg.version, 4);
+        assert_eq!(cfg.version, 5);
 
         let mut explicit = AppConfigStore::default();
         explicit.version = 2;
