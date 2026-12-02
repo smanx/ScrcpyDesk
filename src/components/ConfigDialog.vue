@@ -43,10 +43,15 @@ const fields = computed(() => [
   { key: 'record', labelKey: 'record', type: 'switch' },
   { key: 'stay_awake', labelKey: 'stayAwake', type: 'switch' },
   { key: 'screen_off', labelKey: 'screenOff', type: 'switch' },
+  { key: 'disconnect_section', labelKey: 'disconnectActions', type: 'section' },
+  { key: 'lock_on_close', labelKey: 'lockOnClose', type: 'switch', hintKey: 'lockOnCloseHint' },
+  { key: 'restore_backlight', labelKey: 'restoreBacklight', type: 'switch', hintKey: 'restoreBacklightHint' },
+  { key: 'auto_reconnect', labelKey: 'autoReconnect', type: 'switch', hintKey: 'autoReconnectHint' },
 ])
 const trackedKeys = [
   'audio_mode', 'quality', 'bitrate', 'fullscreen', 'record',
-  'stay_awake', 'screen_off', 'resolution', 'flex', 'dpi',
+  'stay_awake', 'screen_off', 'lock_on_close', 'restore_backlight',
+  'auto_reconnect', 'resolution', 'flex', 'dpi',
 ]
 
 const form = reactive({})
@@ -221,17 +226,21 @@ async function clear() {
         </div>
       </div>
 
-      <div class="config-row" v-for="field in fields" :key="field.key">
-        <div class="config-label">
-          {{ t(field.labelKey) }}
-          <span v-if="layer !== 'default'" class="source-badge" :style="{ color: sourceColor(field.key) }">● {{ sourceText(field.key) }}</span>
+      <template v-for="field in fields" :key="field.key">
+        <div v-if="field.type === 'section'" class="config-section-title">{{ t(field.labelKey) }}</div>
+        <div v-else class="config-row">
+          <div class="config-label">
+            {{ t(field.labelKey) }}
+            <span v-if="layer !== 'default'" class="source-badge" :style="{ color: sourceColor(field.key) }">● {{ sourceText(field.key) }}</span>
+          </div>
+          <div class="config-control">
+            <n-select v-if="field.type === 'select'" v-model:value="form[field.key]" :options="field.options" size="small" class="control-select" />
+            <n-slider v-else-if="field.type === 'slider'" v-model:value="form[field.key]" :min="2" :max="100" :step="1" class="control-slider" />
+            <n-switch v-else v-model:value="form[field.key]" class="switch-control" :disabled="field.key === 'restore_backlight' && form.lock_on_close" />
+            <span v-if="field.hintKey" class="row-hint">{{ t(field.hintKey) }}</span>
+          </div>
         </div>
-        <div class="config-control">
-          <n-select v-if="field.type === 'select'" v-model:value="form[field.key]" :options="field.options" size="small" class="control-select" />
-          <n-slider v-else-if="field.type === 'slider'" v-model:value="form[field.key]" :min="2" :max="100" :step="1" class="control-slider" />
-          <n-switch v-else v-model:value="form[field.key]" class="switch-control" />
-        </div>
-      </div>
+      </template>
 
       <div class="note-box">{{ t('qualityNote') }}</div>
     </div>
@@ -256,6 +265,11 @@ async function clear() {
 .dot.app { background: #6366f1; }
 .legend-hint { color: var(--faint); }
 
+.config-section-title {
+  margin-top: 10px; padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 12px; font-weight: 700; color: var(--text-strong);
+}
 .config-row {
   display: grid; grid-template-columns: 132px minmax(0, 1fr);
   align-items: center; gap: 12px; padding: 8px 0;

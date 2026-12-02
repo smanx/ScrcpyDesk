@@ -142,6 +142,13 @@
 - [x] ADD_TRUSTED_DISPLAY（Android 15 QPR2+ 权限限制）给出准确提示并建议改用镜像投屏
 - [x] 真机验证：镜像投屏显示 AAC 降级提示；WeAppDev 扩展投屏失败显示可读弹窗
 
+## 阶段 3.22：断开时操作配置 ✅
+
+- [x] 三层配置新增 `lock_on_close` / `restore_backlight` / `auto_reconnect`
+- [x] 断开时锁定 → `--power-off-on-close`；关闭恢复背光 → `--no-cleanup`（锁定时互斥）
+- [x] 自动重连：前端检测会话意外消失后按原 mode/app 重新发起投屏，手动停止不重连
+- [x] 应用配置新增「断开时操作」分组及三个开关与说明文案；真机 UI 验证通过
+
 ## 阶段 4：三平台发布（进行中）
 
 - [x] GitHub Actions 矩阵配置（windows / macos universal / linux）

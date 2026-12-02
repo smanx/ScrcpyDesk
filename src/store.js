@@ -239,7 +239,11 @@ export async function startCast(overrides = {}) {
   }
 }
 
+const manualStops = new Set()
+const reconnectKeys = new Set()
+
 export async function stopCast(id) {
+  manualStops.add(id)
   try {
     await invoke('stop_cast', { id })
     state.sessions = state.sessions.filter((s) => s.id !== id)
@@ -251,7 +255,31 @@ export async function stopCast(id) {
 
 export async function refreshSessions() {
   try {
-    state.sessions = await invoke('list_sessions')
+    const current = await invoke('list_sessions')
+    const currentIds = new Set(current.map((s) => s.id))
+    const missing = state.sessions.filter((s) => !currentIds.has(s.id))
+    state.sessions = current
+
+    for (const lost of missing) {
+      if (manualStops.has(lost.id)) {
+        manualStops.delete(lost.id)
+        continue
+      }
+      const key = `${lost.serial}|${lost.app || ''}`
+      if (reconnectKeys.has(key)) continue
+      reconnectKeys.add(key)
+      try {
+        const effective = await invoke('get_effective_config', {
+          serial: lost.serial,
+          package: lost.app || null,
+        })
+        if (effective.values.auto_reconnect) {
+          await startCast({ mode: lost.mode, app: lost.app })
+        }
+      } catch (_) { /* 静默 */ } finally {
+        reconnectKeys.delete(key)
+      }
+    }
   } catch (_) { /* 静默 */ }
 }
 

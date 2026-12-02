@@ -19,6 +19,9 @@ pub struct ConfigValues {
     pub record: bool,
     pub stay_awake: bool,
     pub screen_off: bool,
+    pub lock_on_close: bool,
+    pub restore_backlight: bool,
+    pub auto_reconnect: bool,
 }
 
 impl Default for ConfigValues {
@@ -34,6 +37,9 @@ impl Default for ConfigValues {
             record: false,
             stay_awake: true,
             screen_off: false,
+            lock_on_close: false,
+            restore_backlight: true,
+            auto_reconnect: false,
         }
     }
 }
@@ -62,6 +68,12 @@ pub struct ConfigPatch {
     pub stay_awake: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen_off: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lock_on_close: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restore_backlight: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_reconnect: Option<bool>,
 }
 
 impl ConfigPatch {
@@ -77,6 +89,9 @@ impl ConfigPatch {
         if let Some(v) = self.record { values.record = v; sources.insert("record".into(), source.into()); }
         if let Some(v) = self.stay_awake { values.stay_awake = v; sources.insert("stay_awake".into(), source.into()); }
         if let Some(v) = self.screen_off { values.screen_off = v; sources.insert("screen_off".into(), source.into()); }
+        if let Some(v) = self.lock_on_close { values.lock_on_close = v; sources.insert("lock_on_close".into(), source.into()); }
+        if let Some(v) = self.restore_backlight { values.restore_backlight = v; sources.insert("restore_backlight".into(), source.into()); }
+        if let Some(v) = self.auto_reconnect { values.auto_reconnect = v; sources.insert("auto_reconnect".into(), source.into()); }
     }
 
     /// 合并另一层的覆盖（同字段以新值为准）
@@ -91,6 +106,9 @@ impl ConfigPatch {
         if other.record.is_some() { self.record = other.record; }
         if other.stay_awake.is_some() { self.stay_awake = other.stay_awake; }
         if other.screen_off.is_some() { self.screen_off = other.screen_off; }
+        if other.lock_on_close.is_some() { self.lock_on_close = other.lock_on_close; }
+        if other.restore_backlight.is_some() { self.restore_backlight = other.restore_backlight; }
+        if other.auto_reconnect.is_some() { self.auto_reconnect = other.auto_reconnect; }
     }
 }
 
@@ -144,7 +162,7 @@ pub struct EffectiveConfig {
 pub fn resolve(cfg: &AppConfigStore, serial: &str, package: Option<&str>) -> EffectiveConfig {
     let mut values = cfg.defaults.clone();
     let mut sources = HashMap::new();
-    for key in ["audio_mode", "quality", "resolution", "flex", "dpi", "bitrate", "fullscreen", "record", "stay_awake", "screen_off"] {
+    for key in ["audio_mode", "quality", "resolution", "flex", "dpi", "bitrate", "fullscreen", "record", "stay_awake", "screen_off", "lock_on_close", "restore_backlight", "auto_reconnect"] {
         sources.insert(key.to_string(), "default".to_string());
     }
     if let Some(patch) = cfg.devices.get(serial) {
@@ -200,6 +218,9 @@ fn migrate(value: &Value) -> AppConfigStore {
         record: get_bool(value, "record", false),
         stay_awake: get_bool(value, "stay_awake", true),
         screen_off: get_bool(value, "screen_off", false),
+        lock_on_close: get_bool(value, "lock_on_close", false),
+        restore_backlight: get_bool(value, "restore_backlight", true),
+        auto_reconnect: get_bool(value, "auto_reconnect", false),
     };
     cfg
 }

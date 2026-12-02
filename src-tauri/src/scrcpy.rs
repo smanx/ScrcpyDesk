@@ -160,6 +160,11 @@ fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_code
         if cfg.screen_off {
             args.push("--turn-screen-off".into());
         }
+        if cfg.lock_on_close {
+            args.push("--power-off-on-close".into());
+        } else if !cfg.restore_backlight {
+            args.push("--no-cleanup".into());
+        }
         if let Some(pkg) = &req.app {
             if !pkg.trim().is_empty() {
                 args.push(format!("--start-app={}", pkg));
