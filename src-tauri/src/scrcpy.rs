@@ -157,7 +157,9 @@ fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_code
         args.extend(extended_args(app, cfg));
         // 关闭虚拟屏时把应用移到主屏而不是销毁，避免影响同设备上的其他虚拟屏
         args.push("--no-vd-destroy-content".into());
-        if cfg.stay_awake {
+        // 扩展投屏不传 --stay-awake：多个虚拟屏同时改 stay_on_while_plugged_in
+        // 全局设置会互相冲突，关闭其中一个时清理失败会影响其他屏幕
+        if cfg.stay_awake && req.mode != "extended" {
             args.push("--stay-awake".into());
         }
         if cfg.screen_off {

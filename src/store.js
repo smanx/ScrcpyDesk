@@ -260,6 +260,8 @@ const reconnectKeys = new Set()
 
 async function hideAppAfterCast(serial, packageName) {
   if (!packageName) return
+  // 等 scrcpy 自身清理完成再结束应用，避免和虚拟屏销毁过程竞争
+  await new Promise((resolve) => setTimeout(resolve, 800))
   try {
     const live = await invoke('list_sessions')
     // 同一 App 还有其他投屏时不能结束它，否则会误杀另一个窗口
