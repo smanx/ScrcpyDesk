@@ -242,11 +242,19 @@ export async function startCast(overrides = {}) {
 const manualStops = new Set()
 const reconnectKeys = new Set()
 
-async function lockIfLastSession(serial) {
-  // 只有该设备已无任何投屏会话时才执行“断开时锁定”
-  if (state.sessions.some((s) => s.serial === serial)) return
+async function lockIfLastSession(serial, packageName = null) {
+  // 稍等一下，让另一个会话的状态在后端稳定下来
+  await new Promise((resolve) => setTimeout(resolve, 400))
   try {
-    const effective = await invoke('get_effective_config', { serial, package: null })
+    const live = await invoke('list_sessions')
+    // 同一个物理设备可能同时有 USB 和 WiFi 两个 serial，用设备名再兜底判断一次
+    const deviceName = state.devices.find((d) => d.serial === serial)?.name
+    const sameDevice = (session) =>
+      session.serial === serial ||
+      (deviceName && state.devices.find((d) => d.serial === session.serial)?.name === deviceName)
+    if (live.some(sameDevice)) return
+
+    const effective = await invoke('get_effective_config', { serial, package: packageName })
     if (effective.values.lock_on_close) {
       await invoke('lock_device', { serial })
     }
@@ -259,7 +267,7 @@ export async function stopCast(id) {
     await invoke('stop_cast', { id })
     const stopped = state.sessions.find((s) => s.id === id)
     state.sessions = state.sessions.filter((s) => s.id !== id)
-    if (stopped) await lockIfLastSession(stopped.serial)
+    if (stopped) await lockIfLastSession(stopped.serial, stopped.app)
     notify({ type: 'success', text: t('toastStopped') })
   } catch (e) {
     notify({ type: 'error', text: translateError(e) })
@@ -288,9 +296,9 @@ export async function refreshSessions() {
         })
         if (effective.values.auto_reconnect) {
           const reconnected = await startCast({ mode: lost.mode, app: lost.app })
-          if (!reconnected) await lockIfLastSession(lost.serial)
+          if (!reconnected) await lockIfLastSession(lost.serial, lost.app)
         } else {
-          await lockIfLastSession(lost.serial)
+          await lockIfLastSession(lost.serial, lost.app)
         }
       } catch (_) { /* 静默 */ } finally {
         reconnectKeys.delete(key)
