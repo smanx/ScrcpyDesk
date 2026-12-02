@@ -4,7 +4,7 @@ import { useMessage } from 'naive-ui'
 import { t, translateError } from '../i18n'
 import {
   state, filteredStarred, filteredOthers, loadApps, startCast,
-  toggleStar, clearLayer,
+  toggleStar, clearLayer, isAppCasting,
 } from '../store'
 import AppTile from './AppTile.vue'
 
@@ -20,6 +20,13 @@ function openMenu(event, app) {
 
 function closeMenu() {
   menu.visible = false
+}
+
+function launchApp(app) {
+  if (isAppCasting(app)) {
+    message.info(t('appMultiInstanceHint'))
+  }
+  startCast({ mode: 'extended', app: app.package })
 }
 
 function isStarred(app) {
@@ -89,7 +96,7 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
             :key="app.package"
             :app="app"
             :starred="true"
-            @launch="startCast({ mode: 'extended', app: $event.package })"
+            @launch="launchApp"
             @context="openMenu"
           />
         </div>
@@ -108,7 +115,7 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
             :key="app.package"
             :app="app"
             :starred="false"
-            @launch="startCast({ mode: 'extended', app: $event.package })"
+            @launch="launchApp"
             @context="openMenu"
           />
         </div>

@@ -196,6 +196,13 @@ export async function loadApps(force = false) {
   await revalidateApps(state.selectedSerial, true, true)
 }
 
+export function isAppCasting(app) {
+  if (!app?.package) return false
+  return state.sessions.some(
+    (session) => session.serial === state.selectedSerial && session.app === app.package,
+  )
+}
+
 export async function startCast(overrides = {}) {
   if (!state.selectedSerial) {
     state.error = t('selectDeviceFirst')
