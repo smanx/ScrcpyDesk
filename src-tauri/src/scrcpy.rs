@@ -155,8 +155,6 @@ fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_code
 
     if req.mode == "extended" {
         args.extend(extended_args(app, cfg));
-        // 关闭某个虚拟屏时不要把 App 任务销毁（同一 App 多虚拟屏时会影响另一个）
-        args.push("--no-vd-destroy-content".into());
         if cfg.stay_awake {
             args.push("--stay-awake".into());
         }
