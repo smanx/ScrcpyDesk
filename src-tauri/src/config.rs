@@ -131,6 +131,10 @@ impl ConfigPatch {
     }
 }
 
+fn default_controller_expanded() -> bool {
+    true
+}
+
 /// 顶层持久化结构
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -149,6 +153,13 @@ pub struct AppConfigStore {
     pub wifi_history: Vec<String>,
     /// 曾出现过的设备（含当前离线），用于在设备页完整展示
     pub device_history: Vec<DeviceRecord>,
+    /// 投屏悬浮遥控器窗口位置（物理像素）
+    pub controller_pos: Option<(i32, i32)>,
+    /// 投屏悬浮遥控器是否处于展开态
+    #[serde(default = "default_controller_expanded")]
+    pub controller_expanded: bool,
+    /// 悬浮遥控器当前标签页：device / window
+    pub controller_tab: String,
     /// 界面语言：auto / en / zh
     pub language: String,
     /// 界面主题：auto / light / dark
@@ -168,6 +179,9 @@ impl Default for AppConfigStore {
             last_device: String::new(),
             wifi_history: Vec::new(),
             device_history: Vec::new(),
+            controller_pos: None,
+            controller_expanded: true,
+            controller_tab: "device".into(),
             language: "auto".into(),
             theme: "auto".into(),
         }

@@ -108,6 +108,128 @@ pub fn run_output(binary: &Path, args: &[&str]) -> String {
     run_command_with_timeout(binary, args, 5000).unwrap_or_default()
 }
 
+/// 向指定设备注入按键事件；display_id 用于扩展投屏的虚拟显示屏
+pub fn send_keyevent(
+    adb: &Path,
+    serial: &str,
+    keycode: u32,
+    display_id: Option<u32>,
+) -> Result<String, String> {
+    let mut args: Vec<String> = vec![
+        "-s".into(),
+        serial.into(),
+        "shell".into(),
+        "input".into(),
+    ];
+    if let Some(id) = display_id {
+        args.push("-d".into());
+        args.push(id.to_string());
+    }
+    args.push("keyevent".into());
+    args.push(keycode.to_string());
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let text = run_command_with_timeout(adb, &refs, 5000)?;
+    let lower = text.to_lowercase();
+    if lower.contains("java.lang.")
+        || lower.contains("exception")
+        || lower.contains("error:")
+        || lower.contains("unknown command")
+    {
+        return Err(text.trim().to_string());
+    }
+    Ok(text.trim().to_string())
+}
+
+/// 通用 adb shell 命令（不带 -d，适用于 settings/cmd/am 等）
+pub fn shell_command(adb: &Path, serial: &str, command: &[&str]) -> Result<String, String> {
+    let mut args: Vec<String> = vec!["-s".into(), serial.into(), "shell".into()];
+    args.extend(command.iter().map(|arg| (*arg).to_string()));
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let text = run_command_with_timeout(adb, &refs, 5000)?;
+    let lower = text.to_lowercase();
+    if lower.contains("java.lang.")
+        || lower.contains("exception")
+        || lower.contains("error:")
+        || lower.contains("unknown command")
+    {
+        return Err(text.trim().to_string());
+    }
+    Ok(text.trim().to_string())
+}
+
+/// scrcpy 快捷键对应的设备动作
+pub fn send_device_action(
+    adb: &Path,
+    serial: &str,
+    action: &str,
+) -> Result<String, String> {
+    match action {
+        "expand_notifications" => {
+            shell_command(adb, serial, &["cmd", "statusbar", "expand-notifications"])
+        }
+        "expand_settings" => shell_command(adb, serial, &["cmd", "statusbar", "expand-settings"]),
+        "collapse_panels" => shell_command(adb, serial, &["cmd", "statusbar", "collapse"]),
+        "rotate_device" => {
+            let current = shell_command(adb, serial, &["settings", "get", "system", "user_rotation"])?;
+            let value: u32 = current.trim().parse().unwrap_or(0);
+            let next = if value % 2 == 1 { 0 } else { 1 };
+            shell_command(adb, serial, &["settings", "put", "system", "accelerometer_rotation", "0"])?;
+            shell_command(adb, serial, &["settings", "put", "system", "user_rotation", &next.to_string()])
+        }
+        "screen_off" => shell_command(adb, serial, &["cmd", "power", "sleep"]),
+        "screen_on" => shell_command(adb, serial, &["input", "keyevent", "26"]),
+        "keyboard_settings" => shell_command(
+            adb,
+            serial,
+            &["am", "start", "-a", "android.settings.HARD_KEYBOARD_SETTINGS"],
+        ),
+        _ => Err(format!("未知设备动作: {}", action)),
+    }
+}
+
+/// 通过 scrcpy --list-displays 列出显示屏 id 与分辨率
+/// 输出形如 "--display-id=0    (1080x2400)"
+pub fn list_displays(scrcpy: &Path, serial: &str) -> Vec<(u32, String)> {
+    let mut cmd = Command::new(scrcpy);
+    cmd.args(["-s", serial, "--list-displays"]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let output = match cmd.output() {
+        Ok(output) => output,
+        Err(_) => return Vec::new(),
+    };
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    let mut displays = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("--display-id=") {
+            let id = rest.split_whitespace().next().unwrap_or("").parse::<u32>();
+            let size = line
+                .find('(')
+                .and_then(|start| {
+                    line[start + 1..]
+                        .find(')')
+                        .map(|end| line[start + 1..start + 1 + end].to_string())
+                })
+                .unwrap_or_default();
+            if let Ok(id) = id {
+                if !displays.iter().any(|(existing, _)| *existing == id) {
+                    displays.push((id, size));
+                }
+            }
+        }
+    }
+    displays
+}
+
+pub fn list_display_ids(scrcpy: &Path, serial: &str) -> Vec<u32> {
+    list_displays(scrcpy, serial)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
 pub fn list_devices(adb: &Path) -> Vec<Device> {
     let output = run_output(adb, &["devices", "-l"]);
     let mut devices = Vec::new();

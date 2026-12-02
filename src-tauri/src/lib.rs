@@ -478,14 +478,179 @@ fn list_sessions(state: State<'_, AppState>) -> Vec<SessionInfo> {
     state.sessions.list()
 }
 
+#[tauri::command]
+fn get_controller_prefs(state: State<'_, AppState>) -> (Option<(i32, i32)>, bool) {
+    let cfg = state.config.lock().unwrap();
+    (cfg.controller_pos, cfg.controller_expanded)
+}
+
+#[tauri::command]
+fn show_controller(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("controller") {
+        win.show().map_err(|e| e.to_string())?;
+        let _ = win.set_always_on_top(true);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn auto_hide_controller(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("controller") {
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_controller_position(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
+    if x <= -10000 || y <= -10000 {
+        return Ok(());
+    }
+    if let Some(win) = app.get_webview_window("controller") {
+        win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn resize_controller(app: AppHandle, width: u32, height: u32) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("controller") {
+        win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            width as f64,
+            height as f64,
+        )))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn save_controller_position(
+    app: AppHandle,
+    x: i32,
+    y: i32,
+    expanded: bool,
+    tab: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.controller_pos = Some((x, y));
+    cfg.controller_expanded = expanded;
+    cfg.controller_tab = tab;
+    config::save(&app, &cfg)
+}
+
+#[tauri::command]
+async fn send_key_event(
+    id: String,
+    code: u32,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    let sessions = state.sessions.clone();
+    blocking(move || {
+        let session = sessions
+            .get(&id)
+            .ok_or_else(|| "会话不存在或已结束".to_string())?;
+        debug_log(
+            &app,
+            &format!(
+                "send_key_event id={} code={} display={:?}",
+                id, code, session.display_id
+            ),
+        );
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        adb::send_keyevent(&path, &session.serial, code, session.display_id)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn send_device_action(
+    id: String,
+    action: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    let sessions = state.sessions.clone();
+    blocking(move || {
+        let session = sessions
+            .get(&id)
+            .ok_or_else(|| "会话不存在或已结束".to_string())?;
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        debug_log(
+            &app,
+            &format!("send_device_action id={} action={}", id, action),
+        );
+        adb::send_device_action(&path, &session.serial, &action)
+    })
+    .await?
+}
+
+#[tauri::command]
+fn send_shortcut(
+    id: String,
+    shortcut: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let session = state
+        .sessions
+        .get(&id)
+        .ok_or_else(|| "会话不存在或已结束".to_string())?;
+    #[cfg(windows)]
+    {
+        debug_log(
+            &app,
+            &format!("send_shortcut id={} shortcut={} pid={}", id, shortcut, session.pid),
+        );
+        let sent = window_focus::send_scrcpy_shortcut(session.pid, &shortcut);
+        debug_log(&app, &format!("send_shortcut result={}", sent));
+        if !sent {
+            return Err("无法将快捷键发送到投屏窗口".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (session, shortcut);
+        Err("窗口快捷键目前仅支持 Windows".into())
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let cfg = config::load(app.handle());
+            let controller_pos = cfg.controller_pos;
             app.manage(AppState {
                 config: Arc::new(Mutex::new(cfg)),
                 sessions: Arc::new(SessionManager::new()),
             });
+            if let Some((x, y)) = controller_pos {
+                if x > -10000 && y > -10000 {
+                    if let Some(win) = app.get_webview_window("controller") {
+                        let _ = win.set_position(tauri::Position::Physical(
+                            tauri::PhysicalPosition::new(x, y),
+                        ));
+                    }
+                }
+            }
             let handle = app.handle().clone();
             app.listen("tauri://destroyed", move |_| {
                 if let Some(state) = handle.try_state::<AppState>() {
@@ -520,6 +685,15 @@ pub fn run() {
             start_cast,
             stop_cast,
             list_sessions,
+            send_key_event,
+            send_device_action,
+            send_shortcut,
+            get_controller_prefs,
+            show_controller,
+            auto_hide_controller,
+            set_controller_position,
+            resize_controller,
+            save_controller_position,
         ])
         .run(tauri::generate_context!())
         .expect("ScrcpyDesk 启动失败");

@@ -245,6 +245,7 @@ export async function startCast(overrides = {}) {
   try {
     const session = await invoke('start_cast', { req })
     state.sessions = [session, ...state.sessions]
+    try { await invoke('show_controller') } catch (_) { /* 忽略 */ }
     notify({ type: 'success', text: t('toastStarted') })
     if (session.notice === 'audio_aac') {
       notify({ type: 'info', text: t('audioFallback') })
@@ -370,12 +371,20 @@ export async function stopCast(id) {
   }
 }
 
+export async function syncController() {
+  try {
+    if (state.sessions.length) await invoke('show_controller')
+    else await invoke('auto_hide_controller')
+  } catch (_) { /* 静默 */ }
+}
+
 export async function refreshSessions() {
   try {
     const current = await invoke('list_sessions')
     const currentIds = new Set(current.map((s) => s.id))
     const missing = state.sessions.filter((s) => !currentIds.has(s.id))
     state.sessions = current
+    await syncController()
 
     for (const lost of missing) {
       await logCastEvent(`sessionLost: serial=${lost.serial} app=${lost.app || 'mirror'} manual=${manualStops.has(lost.id)}`)

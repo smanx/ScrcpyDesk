@@ -339,3 +339,121 @@ html { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; 
 .n-collapse .n-collapse-item__header { font-size: 12px; }
 .n-button { font-weight: 600; }
 .n-input { border-radius: 10px !important; }
+
+/* ── 投屏悬浮遥控器（独立透明窗口） ── */
+/* 悬浮窗页面：彻底清空页面背景，避免圆形按钮外的矩形区域透出底色 */
+html:has(.remote-root),
+body.remote-window,
+body:has(.remote-root),
+#app:has(.remote-root) {
+  background: transparent !important;
+  box-shadow: none !important;
+  overflow: hidden;
+  user-select: none;
+}
+.remote-root {
+  width: 100%; height: 100%; padding: 8px;
+  display: flex; flex-direction: column; gap: 6px;
+  transition: opacity .4s ease;
+  border-radius: 16px;
+  background: rgba(18, 24, 40, .88);
+  border: 1px solid rgba(148, 163, 184, .28);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .38);
+  backdrop-filter: blur(16px);
+  color: #e8eef8;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+/* 折叠态：去掉矩形容器的边框/背景/阴影，只保留圆形悬浮球 */
+.remote-root.collapsed {
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  /* 窗口比圆球大一圈，给 drop-shadow 留出溢出空间，避免阴影被矩形边界裁切 */
+  align-items: center;
+  justify-content: center;
+}
+/* 3 秒无操作后削弱存在感：仅折叠成悬浮球时生效，展开面板保持原透明度 */
+.remote-root.collapsed.idle { opacity: .3; }
+.remote-root.collapsed.idle:hover { opacity: 1; }
+.remote-head {
+  display: flex; align-items: center; gap: 4px; height: 20px;
+  cursor: move; flex: none;
+}
+.remote-title {
+  flex: 1; min-width: 0; font-size: 11px; font-weight: 700; letter-spacing: .3px;
+  color: #b9c6dc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.remote-metrics {
+  flex: none; display: flex; align-items: center; gap: 3px;
+  padding: 1px 5px; border-radius: 5px; font-size: 9px; font-weight: 700;
+  color: #8ee7bb; background: rgba(34, 197, 94, .14);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.remote-sep { color: #64748b; }
+.remote-skipped { color: #fbbf24; font-weight: 600; }
+.remote-x {
+  width: 18px; height: 18px; flex: none; padding: 0; line-height: 1;
+  border: none; border-radius: 5px; background: transparent; color: #94a3b8;
+  font-size: 14px; cursor: pointer;
+}
+.remote-x:hover { background: rgba(255, 255, 255, .12); color: #fff; }
+.remote-select select {
+  width: 100%; height: 26px; padding: 0 6px; font-size: 11px;
+  color: #e8eef8; background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(148, 163, 184, .22); border-radius: 7px; outline: none;
+  font-family: inherit; cursor: pointer;
+}
+.remote-select select:disabled { opacity: .5; cursor: default; }
+.remote-select option { background: #172033; color: #e8eef8; }
+.remote-tabs { display: flex; gap: 4px; flex: none; }
+.remote-tabs button {
+  flex: 1; height: 24px; padding: 0; border-radius: 7px;
+  border: 1px solid transparent; background: rgba(255, 255, 255, .05);
+  color: #94a3b8; font-size: 11px; font-weight: 600; cursor: pointer;
+  font-family: inherit;
+}
+.remote-tabs button.active {
+  background: rgba(109, 94, 252, .32); border-color: rgba(148, 163, 184, .28); color: #fff;
+}
+.remote-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; flex: 1; min-height: 0;
+  align-content: start;
+}
+.remote-tile {
+  height: 46px; padding: 3px 2px; border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, .22);
+  background: rgba(255, 255, 255, .07); color: #f1f5f9;
+  cursor: pointer; transition: background .15s, transform .12s;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  font-family: inherit;
+}
+.remote-icon { font-size: 17px; line-height: 1; }
+.remote-label { font-size: 9px; line-height: 1.1; color: #cbd5e1; white-space: nowrap; }
+.remote-tile:hover:not(:disabled) { background: rgba(109, 94, 252, .38); }
+.remote-tile:active:not(:disabled) { transform: scale(.94); }
+.remote-tile:disabled { opacity: .4; cursor: not-allowed; }
+.remote-status {
+  height: 14px; flex: none; text-align: center; font-size: 10px;
+  color: #8ee7bb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* iOS AssistiveTouch 风格悬浮球 */
+.remote-fab {
+  /* 固定 45px 圆球，居中在 72px 窗口内，四周留出 13.5px 给阴影完整溢出 */
+  width: 45px; height: 45px; padding: 0; flex: none;
+  border: 1px solid rgba(148, 163, 184, .28);
+  border-radius: 50%;
+  /* 与悬浮面板一致的背景透明度；不用 backdrop-filter，否则 WebView2 会在圆形外露出矩形模糊区 */
+  background: rgba(18, 24, 40, .88);
+  /* 双层柔和阴影：近层贴边 + 远层扩散，渐变连续不被裁切产生断层 */
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .38)) drop-shadow(0 0 9px rgba(0, 0, 0, .2));
+  cursor: grab; display: flex; align-items: center; justify-content: center;
+}
+.remote-fab:active { cursor: grabbing; }
+.remote-fab::before {
+  content: ''; width: 14px; height: 14px; border-radius: 4px;
+  border: 1.5px solid rgba(255, 255, 255, .95);
+  background: transparent;
+}

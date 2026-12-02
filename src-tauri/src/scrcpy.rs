@@ -2,17 +2,66 @@ use crate::config::{self, ConfigValues};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// 悬浮窗 FPS 显示事件
+#[derive(Debug, Clone, Serialize)]
+pub struct FpsUpdate {
+    pub id: String,
+    pub fps: u32,
+    /// 过去一秒内跳过的帧数，scrcpy 输出为 "(+N frames skipped)"
+    pub skipped: u32,
+}
+
+/// 从 scrcpy 的 stdout 行里解析 "60 fps" / "60 fps (+2 frames skipped)"
+fn parse_fps(line: &str) -> Option<(u32, u32)> {
+    let pos = line.find(" fps")?;
+    let fps = line[..pos].split_whitespace().last()?.parse().ok()?;
+    let skipped = match line.find("(+") {
+        Some(start) => line[start + 2..]
+            .split_whitespace()
+            .next()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0),
+        None => 0,
+    };
+    Some((fps, skipped))
+}
+
+/// 后台读取 scrcpy stdout：仅提取 fps 行推给前端，不写任何文件
+fn spawn_fps_reader(app: AppHandle, session_id: String, stdout: std::process::ChildStdout) {
+    std::thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines() {
+            match line {
+                Ok(line) => {
+                    if let Some((fps, skipped)) = parse_fps(&line) {
+                        let _ = app.emit(
+                            "scrcpy-fps",
+                            FpsUpdate {
+                                id: session_id.clone(),
+                                fps,
+                                skipped,
+                            },
+                        );
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CastRequest {
@@ -34,6 +83,10 @@ pub struct SessionInfo {
     pub notice: Option<String>,
     pub running: bool,
     pub started_at: String,
+    /// 扩展投屏对应的虚拟显示屏 id，用于悬浮遥控器定向下发按键
+    pub display_id: Option<u32>,
+    /// 投屏画面分辨率，如 "1080x2400"，用于悬浮窗信息显示
+    pub resolution: Option<String>,
 }
 
 /// 结构化启动错误：前端据此显示可读弹窗，而不是大段日志
@@ -132,6 +185,9 @@ fn audio_codec_args(codec: Option<&str>) -> Vec<String> {
 fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_codec: Option<&str>) -> Vec<String> {
     let mut args = vec!["-s".to_string(), req.serial.clone()];
 
+    // 默认开启 FPS 计数，悬浮窗标题栏的 4 项实时指标默认可见
+    args.push("--print-fps".into());
+
     args.extend(audio_codec_args(audio_codec));
 
     args.extend(quality_args(&cfg.quality));
@@ -215,6 +271,13 @@ impl SessionManager {
             .map_err(|e| CastFailure::new("spawn", "无法创建日志目录", &e.to_string()))?;
         let log_path = log_dir.join(format!("{}.log", id));
 
+        // 扩展投屏启动前记录已有显示屏，启动后通过差分识别本次新建的虚拟屏
+        let displays_before: Vec<(u32, String)> = if req.mode == "extended" {
+            crate::adb::list_displays(scrcpy, &req.serial)
+        } else {
+            Vec::new()
+        };
+
         let mut args = build_args(app, req, cfg, None);
         let mut retried_audio = false;
 
@@ -223,7 +286,8 @@ impl SessionManager {
             let log_file = File::create(&log_path)
                 .map_err(|e| CastFailure::new("spawn", "无法创建日志文件", &e.to_string()))?;
             let mut cmd = Command::new(scrcpy);
-            cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::from(log_file));
+            // stdout 不再丢弃：由独立线程读取并解析 FPS，不落盘
+            cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::from(log_file));
             #[cfg(windows)]
             cmd.creation_flags(CREATE_NO_WINDOW);
 
@@ -231,6 +295,9 @@ impl SessionManager {
                 let log = fs::read_to_string(&log_path).unwrap_or_default();
                 CastFailure::new("spawn", "无法启动 scrcpy", &format!("{}\n{}", e, log.trim()))
             })?;
+            if let Some(stdout) = child.stdout.take() {
+                spawn_fps_reader(app.clone(), id.clone(), stdout);
+            }
 
             let mut exited = false;
             for _ in 0..20 {
@@ -268,6 +335,33 @@ impl SessionManager {
             return Err(CastFailure::new(kind, summary, &log.trim()));
         };
 
+        // 虚拟屏创建有短暂延迟，轮询等待新 id 出现（最多约 3 秒）
+        let mut display_id: Option<u32> = None;
+        let mut resolution: Option<String> = None;
+        if req.mode == "extended" {
+            for _ in 0..15 {
+                let current = crate::adb::list_displays(scrcpy, &req.serial);
+                if let Some((id, size)) = current
+                    .into_iter()
+                    .find(|(id, _)| !displays_before.iter().any(|(before, _)| before == id))
+                {
+                    display_id = Some(id);
+                    if !size.is_empty() {
+                        resolution = Some(size);
+                    }
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        } else {
+            // 镜像投屏取主屏分辨率
+            resolution = crate::adb::list_displays(scrcpy, &req.serial)
+                .into_iter()
+                .find(|(id, _)| *id == 0)
+                .map(|(_, size)| size)
+                .filter(|size| !size.is_empty());
+        }
+
         // 保持语言无关：前端根据 mode/app 生成对应语言的会话标题
         let label = req.mode.clone();
 
@@ -283,12 +377,22 @@ impl SessionManager {
             notice: if retried_audio { Some("audio_aac".into()) } else { None },
             running: true,
             started_at: id,
+            display_id,
+            resolution,
         };
 
         if let Ok(mut map) = self.sessions.lock() {
             map.insert(info.id.clone(), Session { info: info.clone(), child });
         }
         Ok(info)
+    }
+
+    pub fn get(&self, id: &str) -> Option<SessionInfo> {
+        self.sessions
+            .lock()
+            .ok()?
+            .get(id)
+            .map(|session| session.info.clone())
     }
 
     pub fn stop(&self, id: &str) -> Result<(), String> {

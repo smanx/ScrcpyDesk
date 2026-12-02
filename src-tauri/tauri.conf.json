@@ -19,6 +19,23 @@
         "minHeight": 520,
         "resizable": true,
         "center": true
+      },
+      {
+        "label": "controller",
+        "title": "ScrcpyDesk Remote",
+        "url": "/?controller=1",
+        "width": 72,
+        "height": 72,
+        "minWidth": 72,
+        "minHeight": 72,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "center": false
       }
     ],
     "security": {
