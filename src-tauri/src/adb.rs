@@ -177,6 +177,23 @@ pub fn lock_device(adb: &Path, serial: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 读取设备电源/屏幕状态，用于会话关闭诊断
+pub fn power_state(adb: &Path, serial: &str) -> String {
+    let power = run_output(adb, &["-s", serial, "shell", "dumpsys", "power"]);
+    let wake = power
+        .lines()
+        .find(|line| line.contains("mWakefulness="))
+        .map(str::trim)
+        .unwrap_or("unknown");
+    let display = run_output(adb, &["-s", serial, "shell", "dumpsys", "display"]);
+    let screen = display
+        .lines()
+        .find(|line| line.contains("mScreenState="))
+        .map(str::trim)
+        .unwrap_or("unknown");
+    format!("{} | {}", wake, screen)
+}
+
 /// 会话结束后清掉被移到主屏的应用，避免它出现在手机屏幕上
 pub fn force_stop_app(adb: &Path, serial: &str, package: &str) -> Result<(), String> {
     let output = run_output(adb, &["-s", serial, "shell", "am", "force-stop", package]);

@@ -9,7 +9,10 @@ use apps::AppEntry;
 use config::{AppConfigStore, ConfigPatch, ConfigValues, EffectiveConfig};
 use scrcpy::{CastFailure, CastRequest, SessionInfo, SessionManager};
 use serde::Serialize;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Listener, Manager, State};
 
 struct AppState {
@@ -162,6 +165,44 @@ async fn list_devices(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<
             Err("未找到 adb。请在设置中指定路径，或运行 npm run binaries。".into())
         } else {
             Ok(adb::list_devices(&path))
+        }
+    })
+    .await?
+}
+
+#[tauri::command]
+fn log_cast_event(app: AppHandle, message: String) {
+    let dir = config::data_dir(&app).join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("app-events.log"))
+    {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(file, "{} {}", secs, message);
+    }
+}
+
+#[tauri::command]
+async fn get_power_state(
+    app: AppHandle,
+    serial: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            Ok("unknown".into())
+        } else {
+            Ok(adb::power_state(&path, &serial))
         }
     })
     .await?
@@ -393,6 +434,8 @@ pub fn run() {
             lock_device,
             focus_session,
             force_stop_app,
+            log_cast_event,
+            get_power_state,
             list_apps_cached,
             list_apps,
             start_cast,

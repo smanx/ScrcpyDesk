@@ -258,19 +258,47 @@ export async function startCast(overrides = {}) {
 const manualStops = new Set()
 const reconnectKeys = new Set()
 
+export async function logCastEvent(message) {
+  try {
+    await invoke('log_cast_event', { message })
+  } catch (_) { /* 静默 */ }
+}
+
+export async function getPowerState(serial) {
+  try {
+    return await invoke('get_power_state', { serial })
+  } catch (_) {
+    return 'unknown'
+  }
+}
+
+function sessionSummary(sessions) {
+  return sessions.map((s) => `${s.serial}/${s.app || 'mirror'}`).join(',') || '(none)'
+}
+
 async function hideAppAfterCast(serial, packageName) {
   if (!packageName) return
   // 等 scrcpy 自身清理完成再结束应用，避免和虚拟屏销毁过程竞争
   await new Promise((resolve) => setTimeout(resolve, 800))
   try {
     const live = await invoke('list_sessions')
+    await logCastEvent(`hideApp: serial=${serial} pkg=${packageName} live=${sessionSummary(live)} power=${await getPowerState(serial)}`)
     // 同一 App 还有其他投屏时不能结束它，否则会误杀另一个窗口
-    if (live.some((s) => s.serial === serial && s.app === packageName)) return
+    if (live.some((s) => s.serial === serial && s.app === packageName)) {
+      await logCastEvent('hideApp: skip (same app still casting)')
+      return
+    }
     const effective = await invoke('get_effective_config', { serial, package: packageName })
     if (effective.values.hide_app_on_close) {
+      await logCastEvent('hideApp: force-stop')
       await invoke('force_stop_app', { serial, package: packageName })
+      await logCastEvent(`hideApp: done power=${await getPowerState(serial)}`)
+    } else {
+      await logCastEvent('hideApp: disabled by config')
     }
-  } catch (_) { /* 静默 */ }
+  } catch (e) {
+    await logCastEvent(`hideApp: error=${String(e)}`)
+  }
 }
 
 async function lockIfLastSession(serial, packageName = null) {
@@ -278,21 +306,38 @@ async function lockIfLastSession(serial, packageName = null) {
   await new Promise((resolve) => setTimeout(resolve, 400))
   try {
     const live = await invoke('list_sessions')
+    await logCastEvent(`lockCheck: serial=${serial} live=${sessionSummary(live)} power=${await getPowerState(serial)}`)
     // 同一个物理设备可能同时有 USB 和 WiFi 两个 serial，用设备名再兜底判断一次
     const deviceName = state.devices.find((d) => d.serial === serial)?.name
     const sameDevice = (session) =>
       session.serial === serial ||
       (deviceName && state.devices.find((d) => d.serial === session.serial)?.name === deviceName)
-    if (live.some(sameDevice)) return
-
+    if (live.some(sameDevice)) {
+      await logCastEvent('lockCheck: skip (other session on device)')
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const recheck = await invoke('list_sessions')
+    await logCastEvent(`lockCheck: recheck=${sessionSummary(recheck)} power=${await getPowerState(serial)}`)
+    if (recheck.some(sameDevice)) {
+      await logCastEvent('lockCheck: skip after recheck')
+      return
+    }
     const effective = await invoke('get_effective_config', { serial, package: packageName })
     if (effective.values.lock_on_close) {
+      await logCastEvent('lockCheck: LOCK device')
       await invoke('lock_device', { serial })
+      await logCastEvent(`lockCheck: locked power=${await getPowerState(serial)}`)
+    } else {
+      await logCastEvent('lockCheck: lock disabled by config')
     }
-  } catch (_) { /* 静默 */ }
+  } catch (e) {
+    await logCastEvent(`lockCheck: error=${String(e)}`)
+  }
 }
 
 export async function stopCast(id) {
+  await logCastEvent(`stopCast: id=${id}`)
   manualStops.add(id)
   try {
     await invoke('stop_cast', { id })
@@ -316,6 +361,7 @@ export async function refreshSessions() {
     state.sessions = current
 
     for (const lost of missing) {
+      await logCastEvent(`sessionLost: serial=${lost.serial} app=${lost.app || 'mirror'} manual=${manualStops.has(lost.id)}`)
       if (manualStops.has(lost.id)) {
         manualStops.delete(lost.id)
         continue
