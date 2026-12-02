@@ -242,11 +242,24 @@ export async function startCast(overrides = {}) {
 const manualStops = new Set()
 const reconnectKeys = new Set()
 
+async function lockIfLastSession(serial) {
+  // 只有该设备已无任何投屏会话时才执行“断开时锁定”
+  if (state.sessions.some((s) => s.serial === serial)) return
+  try {
+    const effective = await invoke('get_effective_config', { serial, package: null })
+    if (effective.values.lock_on_close) {
+      await invoke('lock_device', { serial })
+    }
+  } catch (_) { /* 静默 */ }
+}
+
 export async function stopCast(id) {
   manualStops.add(id)
   try {
     await invoke('stop_cast', { id })
+    const stopped = state.sessions.find((s) => s.id === id)
     state.sessions = state.sessions.filter((s) => s.id !== id)
+    if (stopped) await lockIfLastSession(stopped.serial)
     notify({ type: 'success', text: t('toastStopped') })
   } catch (e) {
     notify({ type: 'error', text: translateError(e) })
@@ -274,7 +287,10 @@ export async function refreshSessions() {
           package: lost.app || null,
         })
         if (effective.values.auto_reconnect) {
-          await startCast({ mode: lost.mode, app: lost.app })
+          const reconnected = await startCast({ mode: lost.mode, app: lost.app })
+          if (!reconnected) await lockIfLastSession(lost.serial)
+        } else {
+          await lockIfLastSession(lost.serial)
         }
       } catch (_) { /* 静默 */ } finally {
         reconnectKeys.delete(key)

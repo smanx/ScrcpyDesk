@@ -160,6 +160,23 @@ pub fn enable_wifi(adb: &Path, serial: &str) -> Result<String, String> {
     }
 }
 
+/// 关闭被控端屏幕（仅在应用层判定为最后一个会话时调用）
+pub fn lock_device(adb: &Path, serial: &str) -> Result<(), String> {
+    let power = run_output(adb, &["-s", serial, "shell", "dumpsys", "power"]);
+    if power.contains("mWakefulness=Awake") {
+        // Android 8+ 提供标准的 sleep 请求；不支持时退回电源键
+        let sleep = run_output(adb, &["-s", serial, "shell", "cmd", "power", "sleep"]);
+        let sleep_lower = sleep.to_lowercase();
+        if sleep_lower.contains("unknown command") || sleep_lower.contains("usage:") {
+            let output = run_output(adb, &["-s", serial, "shell", "input", "keyevent", "26"]);
+            if output.to_lowercase().contains("error") {
+                return Err(format!("关闭屏幕失败: {}", output.trim()));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn connect(adb: &Path, ip: &str) -> String {
     let addr = if ip.contains(':') { ip.to_string() } else { format!("{}:5555", ip) };
     run_output(adb, &["connect", &addr]).trim().to_string()

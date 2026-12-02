@@ -167,6 +167,22 @@ async fn list_devices(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<
 }
 
 #[tauri::command]
+async fn lock_device(app: AppHandle, serial: String, state: State<'_, AppState>) -> Result<(), String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        adb::lock_device(&path, &serial)
+    })
+    .await?
+}
+
+#[tauri::command]
 async fn connect_device(
     app: AppHandle,
     ip: String,
@@ -347,6 +363,7 @@ pub fn run() {
             connect_device,
             get_device_info,
             enable_wifi_device,
+            lock_device,
             list_apps_cached,
             list_apps,
             start_cast,

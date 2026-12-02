@@ -160,9 +160,9 @@ fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_code
         if cfg.screen_off {
             args.push("--turn-screen-off".into());
         }
-        if cfg.lock_on_close {
-            args.push("--power-off-on-close".into());
-        } else if !cfg.restore_backlight {
+        // 锁屏不在 scrcpy 内做：多会话时必须等最后一个会话结束才锁，
+        // 因此由前端/应用层在会话消失时判断并调用 adb 关屏。
+        if !cfg.restore_backlight && !cfg.lock_on_close {
             args.push("--no-cleanup".into());
         }
         if let Some(pkg) = &req.app {
