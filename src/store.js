@@ -196,11 +196,20 @@ export async function loadApps(force = false) {
   await revalidateApps(state.selectedSerial, true, true)
 }
 
-export function isAppCasting(app) {
-  if (!app?.package) return false
-  return state.sessions.some(
+export function appCastSessions(app) {
+  if (!app?.package) return []
+  return state.sessions.filter(
     (session) => session.serial === state.selectedSerial && session.app === app.package,
   )
+}
+
+export function isAppCasting(app) {
+  return appCastSessions(app).length > 0
+}
+
+export async function focusSession(pid) {
+  if (!pid) return false
+  return await invoke('focus_session', { pid })
 }
 
 export async function startCast(overrides = {}) {

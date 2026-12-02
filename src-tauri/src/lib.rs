@@ -2,6 +2,7 @@ mod adb;
 mod apps;
 mod config;
 mod scrcpy;
+mod window_focus;
 
 use adb::{BinaryInfo, Device};
 use apps::AppEntry;
@@ -164,6 +165,11 @@ async fn list_devices(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<
         }
     })
     .await?
+}
+
+#[tauri::command]
+fn focus_session(pid: u32) -> bool {
+    window_focus::focus_pid(pid)
 }
 
 #[tauri::command]
@@ -364,6 +370,7 @@ pub fn run() {
             get_device_info,
             enable_wifi_device,
             lock_device,
+            focus_session,
             list_apps_cached,
             list_apps,
             start_cast,

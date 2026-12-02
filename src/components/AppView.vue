@@ -1,15 +1,16 @@
 <script setup>
 import { onMounted, onUnmounted, reactive } from 'vue'
 import { useMessage } from 'naive-ui'
-import { t, translateError } from '../i18n'
+import { t, translateError, appLabel } from '../i18n'
 import {
   state, filteredStarred, filteredOthers, loadApps, startCast,
-  toggleStar, clearLayer, isAppCasting,
+  toggleStar, clearLayer, isAppCasting, appCastSessions, focusSession,
 } from '../store'
 import AppTile from './AppTile.vue'
 
 const message = useMessage()
 const menu = reactive({ visible: false, x: 0, y: 0, app: null })
+const duplicate = reactive({ visible: false, app: null })
 
 function openMenu(event, app) {
   menu.app = app
@@ -24,9 +25,23 @@ function closeMenu() {
 
 function launchApp(app) {
   if (isAppCasting(app)) {
-    message.info(t('appMultiInstanceHint'))
+    duplicate.app = app
+    duplicate.visible = true
+    return
   }
   startCast({ mode: 'extended', app: app.package })
+}
+
+async function openOriginal() {
+  const sessions = appCastSessions(duplicate.app)
+  if (sessions.length) await focusSession(sessions[0].pid)
+  duplicate.visible = false
+}
+
+function openNewCast() {
+  if (!duplicate.app) return
+  startCast({ mode: 'extended', app: duplicate.app.package })
+  duplicate.visible = false
 }
 
 function isStarred(app) {
@@ -96,6 +111,7 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
             :key="app.package"
             :app="app"
             :starred="true"
+            :cast-count="appCastSessions(app).length"
             @launch="launchApp"
             @context="openMenu"
           />
@@ -115,6 +131,7 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
             :key="app.package"
             :app="app"
             :starred="false"
+            :cast-count="appCastSessions(app).length"
             @launch="launchApp"
             @context="openMenu"
           />
@@ -144,6 +161,27 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
     </div>
 
     <div v-if="state.error" class="error-text">{{ state.error }}</div>
+
+    <n-modal
+      v-model:show="duplicate.visible"
+      preset="card"
+      :title="t('duplicateCastTitle')"
+      style="width: 460px; max-width: 92vw"
+      :mask-closable="false"
+      @update:show="(v) => { if (!v) duplicate.visible = false }"
+    >
+      <p class="duplicate-message">
+        {{ t('duplicateCastMessage', { name: appLabel(duplicate.app?.label), n: appCastSessions(duplicate.app).length }) }}
+      </p>
+      <template #footer>
+        <div class="duplicate-footer">
+          <n-button @click="openOriginal">{{ t('openOriginal') }}</n-button>
+          <div class="footer-spacer"></div>
+          <n-button @click="duplicate.visible = false">{{ t('cancel') }}</n-button>
+          <n-button type="primary" @click="openNewCast">{{ t('openNewCast') }}</n-button>
+        </div>
+      </template>
+    </n-modal>
 
     <div v-if="menu.visible" class="context-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop>
       <button @click="starCurrent"><span>★</span>{{ isStarred(menu.app) ? t('menuUnstar') : t('menuStar') }}</button>
