@@ -11,6 +11,37 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const BIN_ROOT = join(ROOT, 'src-tauri', 'bin')
+const GITHUB_TOKEN = (process.env.GITHUB_TOKEN || '').trim()
+
+// CI 里用 GITHUB_TOKEN 认证 GitHub API，避免 unauthenticated 限额（60 次/小时）导致偶发 403
+function apiHeaders() {
+  return GITHUB_TOKEN
+    ? { Authorization: `Bearer ${GITHUB_TOKEN}`, 'X-GitHub-Api-Version': '2022-11-28' }
+    : {}
+}
+
+// 带重试的 fetch：网络抖动或限流时自动重试，间隔递增
+async function fetchWithRetry(url, options = {}, attempts = 3) {
+  let lastError
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url, options)
+      if (res.ok) return res
+      // 404 是永久错误，重试无意义
+      if (res.status === 404) throw new Error(`HTTP 404: ${url}`)
+      lastError = new Error(`HTTP ${res.status}: ${url}`)
+    } catch (error) {
+      if (String(error.message).startsWith('HTTP 404')) throw error
+      lastError = error
+    }
+    if (i < attempts - 1) {
+      const delay = 1000 * (i + 1)
+      console.log(`  重试 ${i + 1}/${attempts - 1}，等待 ${delay}ms ...`)
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
+  throw lastError
+}
 
 const PLATFORM_TOOLS = {
   windows: 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip',
@@ -33,8 +64,8 @@ const PLANS = {
 
 async function download(url, dest) {
   console.log(`  下载 ${url}`)
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`下载失败 ${res.status}: ${url}`)
+  // 下载 URL 是公开的（会重定向到 CDN），只重试、不带认证头
+  const res = await fetchWithRetry(url)
   writeFileSync(dest, Buffer.from(await res.arrayBuffer()))
 }
 
@@ -80,8 +111,10 @@ async function main() {
   if (!plans) throw new Error(`不支持的操作系统: ${process.platform}`)
 
   console.log('获取 scrcpy 最新 Release 信息 ...')
-  const res = await fetch('https://api.github.com/repos/Genymobile/scrcpy/releases/latest')
-  if (!res.ok) throw new Error(`GitHub API 请求失败: ${res.status}`)
+  const res = await fetchWithRetry(
+    'https://api.github.com/repos/Genymobile/scrcpy/releases/latest',
+    { headers: apiHeaders() },
+  )
   const release = await res.json()
   console.log(`  scrcpy ${release.tag_name}`)
 
