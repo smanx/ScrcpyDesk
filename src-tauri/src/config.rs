@@ -7,6 +7,13 @@ use tauri::{AppHandle, Manager};
 
 /// 一层配置的完整值（默认值 / 合并后的生效值）
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceRecord {
+    pub serial: String,
+    pub name: String,
+    pub transport: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConfigValues {
     pub audio_mode: String,
@@ -140,6 +147,8 @@ pub struct AppConfigStore {
     pub scrcpy_path: String,
     pub last_device: String,
     pub wifi_history: Vec<String>,
+    /// 曾出现过的设备（含当前离线），用于在设备页完整展示
+    pub device_history: Vec<DeviceRecord>,
     /// 界面语言：auto / en / zh
     pub language: String,
     /// 界面主题：auto / light / dark
@@ -158,6 +167,7 @@ impl Default for AppConfigStore {
             scrcpy_path: String::new(),
             last_device: String::new(),
             wifi_history: Vec::new(),
+            device_history: Vec::new(),
             language: "auto".into(),
             theme: "auto".into(),
         }
@@ -219,6 +229,15 @@ fn migrate(value: &Value) -> AppConfigStore {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
+    cfg.device_history = cfg
+        .wifi_history
+        .iter()
+        .map(|ip| DeviceRecord {
+            serial: ip.clone(),
+            name: ip.clone(),
+            transport: "wifi".into(),
+        })
+        .collect();
     cfg.defaults = ConfigValues {
         audio_mode: get_str(value, "audio_mode", "computer"),
         quality: get_str(value, "quality", "auto"),
@@ -276,6 +295,20 @@ fn upgrade(cfg: &mut AppConfigStore) {
                 }
             }
         }
+        if cfg.device_history.is_empty() {
+            let mut serials = cfg.wifi_history.clone();
+            if !cfg.last_device.is_empty() {
+                serials.push(cfg.last_device.clone());
+            }
+            cfg.device_history = serials
+                .into_iter()
+                .map(|serial| DeviceRecord {
+                    name: serial.clone(),
+                    serial,
+                    transport: "wifi".into(),
+                })
+                .collect();
+        }
         cfg.version = 5;
     }
 }
@@ -294,6 +327,21 @@ pub fn load(app: &AppHandle) -> AppConfigStore {
         }
     };
     upgrade(&mut cfg);
+    // 兼容已升级到 v5 但没有 device_history 字段的旧配置
+    if cfg.device_history.is_empty() {
+        let mut serials = cfg.wifi_history.clone();
+        if !cfg.last_device.is_empty() {
+            serials.push(cfg.last_device.clone());
+        }
+        cfg.device_history = serials
+            .into_iter()
+            .map(|serial| DeviceRecord {
+                name: serial.clone(),
+                serial,
+                transport: "wifi".into(),
+            })
+            .collect();
+    }
     cfg
 }
 

@@ -164,6 +164,9 @@ html { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; 
   border-color: var(--accent); box-shadow: var(--shadow); transform: translateY(-2px);
 }
 .device-card.disabled { opacity: .65; cursor: not-allowed; }
+.device-card.offline { opacity: .55; filter: grayscale(.8); cursor: default; }
+.device-card.offline:hover { border-color: var(--border); box-shadow: var(--shadow-sm); transform: none; }
+.badge.offline { color: var(--faint); background: var(--surface-soft); border-color: var(--border-soft); }
 .device-icon {
   width: 46px; height: 46px; flex: none; border-radius: 14px;
   background: var(--grad-soft); border: 1px solid var(--border-soft);

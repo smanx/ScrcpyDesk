@@ -6,7 +6,7 @@ mod window_focus;
 
 use adb::{BinaryInfo, Device};
 use apps::AppEntry;
-use config::{AppConfigStore, ConfigPatch, ConfigValues, EffectiveConfig};
+use config::{AppConfigStore, ConfigPatch, ConfigValues, DeviceRecord, EffectiveConfig};
 use scrcpy::{CastFailure, CastRequest, SessionInfo, SessionManager};
 use serde::Serialize;
 use std::fs::OpenOptions;
@@ -24,6 +24,23 @@ struct AppState {
 struct DeviceInfo {
     serial: String,
     android_version: u32,
+}
+
+fn debug_log(app: &AppHandle, message: &str) {
+    use std::io::Write;
+    let dir = config::data_dir(app).join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("debug.log"))
+    {
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let _ = writeln!(file, "{} {}", millis, message);
+    }
 }
 
 fn cast_error(failure: CastFailure) -> String {
@@ -157,17 +174,38 @@ async fn get_binary_info(app: AppHandle, state: State<'_, AppState>) -> Result<B
 
 #[tauri::command]
 async fn list_devices(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<Device>, String> {
+    debug_log(&app, "list_devices START");
     let config = state.config.clone();
-    blocking(move || {
-        let cfg = config.lock().unwrap();
-        let path = adb::resolve(&app, "adb", &cfg.adb_path);
+    let log_app = app.clone();
+    let result = blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
         if path.as_os_str().is_empty() {
             Err("未找到 adb。请在设置中指定路径，或运行 npm run binaries。".into())
         } else {
-            Ok(adb::list_devices(&path))
+            let devices = adb::list_devices(&path);
+            let mut cfg = config.lock().unwrap();
+            for device in &devices {
+                if let Some(record) = cfg.device_history.iter_mut().find(|r| r.serial == device.serial) {
+                    record.name = device.name.clone();
+                    record.transport = device.transport.clone();
+                } else {
+                    cfg.device_history.push(DeviceRecord {
+                        serial: device.serial.clone(),
+                        name: device.name.clone(),
+                        transport: device.transport.clone(),
+                    });
+                }
+            }
+            let _ = config::save(&app, &cfg);
+            Ok(devices)
         }
     })
-    .await?
+    .await;
+    debug_log(&log_app, "list_devices END");
+    result?
 }
 
 #[tauri::command]
@@ -235,6 +273,26 @@ fn focus_session(pid: u32) -> bool {
 }
 
 #[tauri::command]
+async fn connect_local_emulators(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    debug_log(&app, "connect_local_emulators START");
+    let config = state.config.clone();
+    let log_app = app.clone();
+    let result = blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Vec::new();
+        }
+        adb::connect_local_emulators(&path)
+    })
+    .await;
+    debug_log(&log_app, "connect_local_emulators END");
+    result
+}
+
+#[tauri::command]
 async fn lock_device(app: AppHandle, serial: String, state: State<'_, AppState>) -> Result<(), String> {
     let config = state.config.clone();
     blocking(move || {
@@ -265,12 +323,23 @@ async fn connect_device(
         if path.as_os_str().is_empty() {
             return Err("未找到 adb。".into());
         }
-        let result = adb::connect(&path, &ip);
+        let result = adb::connect_with_timeout(&path, &ip, 8000)?;
         let mut cfg = config.lock().unwrap();
         if !cfg.wifi_history.contains(&ip) {
             cfg.wifi_history.push(ip.clone());
         }
+        if !cfg.device_history.iter().any(|r| r.serial == ip) {
+            cfg.device_history.push(DeviceRecord {
+                serial: ip.clone(),
+                name: ip.clone(),
+                transport: "wifi".into(),
+            });
+        }
         let _ = config::save(&app, &cfg);
+        let lower = result.to_lowercase();
+        if lower.contains("unable to connect") || lower.contains("error") {
+            return Err(result);
+        }
         Ok(result)
     })
     .await?
@@ -440,6 +509,7 @@ pub fn run() {
             connect_device,
             get_device_info,
             enable_wifi_device,
+            connect_local_emulators,
             lock_device,
             focus_session,
             force_stop_app,

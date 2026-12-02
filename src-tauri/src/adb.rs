@@ -73,18 +73,39 @@ pub fn resolve(app: &AppHandle, kind: &str, custom: &str) -> PathBuf {
     PathBuf::new()
 }
 
+/// 所有 adb 调用都走这里，带超时，避免 adb server 卡住时前端 loading 永不结束
+fn run_command_with_timeout(binary: &Path, args: &[&str], timeout_ms: u64) -> Result<String, String> {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let binary = binary.to_path_buf();
+    let arguments: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    let (sender, receiver) = mpsc::channel();
+    let thread_binary = binary.clone();
+
+    // 用独立线程执行 adb 命令：即使 adb 进程卡住或管道未关闭，主线程也能超时返回
+    std::thread::spawn(move || {
+        let mut cmd = Command::new(&thread_binary);
+        cmd.args(&arguments);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let result = cmd.output().map(|output| {
+            let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&output.stderr));
+            text
+        });
+        let _ = sender.send(result);
+    });
+
+    match receiver.recv_timeout(Duration::from_millis(timeout_ms)) {
+        Ok(Ok(text)) => Ok(text),
+        Ok(Err(e)) => Err(format!("无法执行 {}: {}", binary.display(), e)),
+        Err(_) => Err(format!("命令超时（{}ms）", timeout_ms)),
+    }
+}
+
 pub fn run_output(binary: &Path, args: &[&str]) -> String {
-    let mut cmd = Command::new(binary);
-    cmd.args(args);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = match cmd.output() {
-        Ok(o) => o,
-        Err(_) => return String::new(),
-    };
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    text
+    run_command_with_timeout(binary, args, 5000).unwrap_or_default()
 }
 
 pub fn list_devices(adb: &Path) -> Vec<Device> {
@@ -216,9 +237,73 @@ pub fn force_stop_app(adb: &Path, serial: &str, package: &str) -> Result<(), Str
     Ok(())
 }
 
+/// 探测常见本地模拟器 adb 端口并自动连接（MuMu/夜神/LDPlayer/MEmu 等）
+pub fn connect_local_emulators(adb: &Path) -> Vec<String> {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+    use std::time::Duration;
+
+    const PORTS: [u16; 5] = [7555, 5555, 62001, 5557, 21503];
+
+    fn fingerprint(line: &str) -> String {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        ["product:", "model:", "device:"]
+            .iter()
+            .map(|prefix| {
+                tokens
+                    .iter()
+                    .find_map(|token| token.strip_prefix(prefix))
+                    .unwrap_or("")
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    let mut connected = Vec::new();
+    for port in PORTS {
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_err() {
+            continue;
+        }
+        let target = format!("127.0.0.1:{}", port);
+        let output = match connect_with_timeout(adb, &target, 1500) {
+            Ok(output) => output,
+            Err(_) => continue,
+        };
+        if !output.to_lowercase().contains("connected") {
+            continue;
+        }
+
+        // 同一模拟器可能监听多个端口，只保留第一个
+        let devices = run_output(adb, &["devices", "-l"]);
+        let lines: Vec<&str> = devices
+            .lines()
+            .filter(|line| line.contains(" device ") || line.contains(" device\t"))
+            .collect();
+        let new_line = lines.iter().find(|line| line.starts_with(&target)).copied();
+        if let Some(new_line) = new_line {
+            let fp = fingerprint(new_line);
+            let duplicate = lines
+                .iter()
+                .any(|line| !line.starts_with(&target) && fingerprint(line) == fp);
+            if duplicate {
+                let _ = run_output(adb, &["disconnect", &target]);
+                continue;
+            }
+        }
+        connected.push(target);
+    }
+    connected
+}
+
 pub fn connect(adb: &Path, ip: &str) -> String {
     let addr = if ip.contains(':') { ip.to_string() } else { format!("{}:5555", ip) };
     run_output(adb, &["connect", &addr]).trim().to_string()
+}
+
+/// 带超时的 adb connect：避免不可达地址卡住整个命令
+pub fn connect_with_timeout(adb: &Path, ip: &str, timeout_ms: u64) -> Result<String, String> {
+    let addr = if ip.contains(':') { ip.to_string() } else { format!("{}:5555", ip) };
+    run_command_with_timeout(adb, &["connect", &addr], timeout_ms).map(|text| text.trim().to_string())
 }
 
 pub fn binary_info(app: &AppHandle, adb_custom: &str, scrcpy_custom: &str) -> BinaryInfo {

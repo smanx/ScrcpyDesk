@@ -23,12 +23,21 @@ export const state = reactive({
   binaryInfo: {},
   config: {},
   error: '',
+  connecting: {},
   loadingDevices: false,
   starting: false,
   search: '',
   sessions: [],
   configDialog: null,
   errorDialog: null,
+})
+
+export const allDevices = computed(() => {
+  const liveIds = new Set(state.devices.map((d) => d.serial))
+  const history = (state.config.device_history || [])
+    .filter((d) => !liveIds.has(d.serial))
+    .map((d) => ({ ...d, state: 'offline' }))
+  return [...state.devices, ...history]
 })
 
 export const currentDevice = computed(() =>
@@ -85,23 +94,31 @@ export async function init() {
   await refreshSessions()
 }
 
-export async function refreshDevices(autoEnter = false) {
-  state.loadingDevices = true
-  state.error = ''
-  try {
-    state.devices = await invoke('list_devices')
-    const online = state.devices.filter((d) => d.state === 'device')
-    const remembered = online.find((d) => d.serial === state.config.last_device)
-    if (autoEnter && remembered) {
-      await selectDevice(remembered.serial)
-    } else if (!state.selectedSerial && online.length) {
-      state.selectedSerial = online[0].serial
+let devicesInFlight = null
+
+export function refreshDevices(autoEnter = false) {
+  if (devicesInFlight) return devicesInFlight
+  devicesInFlight = (async () => {
+    state.loadingDevices = true
+    state.error = ''
+    try {
+      // 自动连接本机常见模拟器 adb 端口（MuMu 默认 7555 等）
+      await invoke('connect_local_emulators')
+      state.devices = await invoke('list_devices')
+      const online = state.devices.filter((d) => d.state === 'device')
+      const remembered = online.find((d) => d.serial === state.config.last_device)
+      if (autoEnter && remembered) {
+        await selectDevice(remembered.serial)
+      } else if (!state.selectedSerial && online.length) {
+        state.selectedSerial = online[0].serial
+      }
+    } catch (e) {
+      state.error = translateError(e)
+    } finally {
+      state.loadingDevices = false
     }
-  } catch (e) {
-    state.error = translateError(e)
-  } finally {
-    state.loadingDevices = false
-  }
+  })()
+  return devicesInFlight.finally(() => { devicesInFlight = null })
 }
 
 const appsInFlight = new Map()
@@ -391,14 +408,24 @@ export async function refreshSessions() {
   } catch (_) { /* 静默 */ }
 }
 
-export async function connectWifi(ip) {
+export async function connectDeviceBySerial(serial) {
+  if (state.connecting[serial]) return false
+  state.connecting[serial] = true
   try {
-    const result = await invoke('connect_device', { ip })
-    notify({ type: 'info', text: result || t('connectRequested') })
+    await invoke('connect_device', { ip: serial })
+    notify({ type: 'success', text: t('deviceConnected', { name: serial }) })
     await refreshDevices()
+    return true
   } catch (e) {
-    notify({ type: 'error', text: translateError(e) })
+    notify({ type: 'error', text: t('deviceConnectFailed', { name: serial, reason: translateError(e) }) })
+    return false
+  } finally {
+    state.connecting[serial] = false
   }
+}
+
+export async function connectWifi(ip) {
+  return await connectDeviceBySerial(ip)
 }
 
 export async function saveUiPrefs(language, theme) {
