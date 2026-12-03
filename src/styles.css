@@ -270,6 +270,8 @@ html { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; 
   font-size: 12px; color: var(--text); cursor: pointer; font-family: inherit; transition: background .15s, color .15s;
 }
 .context-menu button:hover { background: var(--hover); color: var(--accent); }
+.context-menu button.disabled { opacity: .4; cursor: not-allowed; }
+.context-menu button.disabled:hover { background: transparent; color: var(--text); }
 
 /* ── 底部会话 Dock ── */
 .session-dock {
@@ -315,6 +317,44 @@ html { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; 
 .duplicate-message { margin: 0; font-size: 12px; line-height: 1.8; color: var(--text); }
 .duplicate-footer { display: flex; align-items: center; gap: 10px; }
 .duplicate-footer .footer-spacer { flex: 1; }
+
+/* 安装 APK 对话框 */
+.install-info { font-size: 12px; color: var(--muted); line-height: 1.7; }
+.install-info p { margin: 0 0 6px; }
+.install-info ul { margin: 6px 0; padding-left: 18px; max-height: 90px; overflow: auto; }
+.install-info li { word-break: break-all; font-size: 11px; color: var(--text); }
+.install-section { margin-top: 14px; }
+.install-section-title { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 7px; text-transform: uppercase; letter-spacing: .5px; }
+.install-note { margin: 6px 0 0; font-size: 10px; color: var(--faint); }
+.target-list { display: flex; flex-direction: column; gap: 6px; max-height: 120px; overflow: auto; }
+.target-item, .flag-list label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); cursor: pointer; }
+.flag-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* WiFi 连接模式切换与配对输入 */
+.wifi-mode-switch { display: flex; gap: 6px; margin-bottom: 12px; }
+.wifi-mode-switch button {
+  flex: 1; padding: 7px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface-soft); color: var(--muted); font-size: 12px;
+  cursor: pointer; font-family: inherit;
+}
+.wifi-mode-switch button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.pair-fields { display: flex; flex-direction: column; gap: 8px; }
+.restore-list { display: flex; flex-direction: column; gap: 8px; }
+.restore-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--surface-soft); }
+.restore-serial { font-size: 12px; color: var(--text-strong); word-break: break-all; }
+
+/* 安装结果（显示在弹框内，不自动消失） */
+.install-result { margin-top: 14px; padding: 10px; border-radius: 10px; background: var(--surface-soft); border: 1px solid var(--border-soft); }
+.install-result-summary { font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+.install-result-summary.all-ok { color: var(--success); }
+.install-result-summary.has-fail { color: var(--danger); }
+.install-result-list { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow: auto; }
+.install-result-row { display: flex; align-items: flex-start; gap: 8px; font-size: 11px; line-height: 1.5; }
+.result-icon { flex: none; font-weight: 700; }
+.row-ok .result-icon { color: var(--success); }
+.row-fail .result-icon { color: var(--danger); }
+.result-serial { flex: none; color: var(--text-strong); font-weight: 600; word-break: break-all; }
+.result-msg { color: var(--muted); word-break: break-all; }
 .error-dialog { display: flex; flex-direction: column; gap: 12px; }
 .error-icon {
   width: 34px; height: 34px; border-radius: 11px;

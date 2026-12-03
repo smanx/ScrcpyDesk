@@ -74,7 +74,7 @@ pub fn resolve(app: &AppHandle, kind: &str, custom: &str) -> PathBuf {
 }
 
 /// 所有 adb 调用都走这里，带超时，避免 adb server 卡住时前端 loading 永不结束
-fn run_command_with_timeout(binary: &Path, args: &[&str], timeout_ms: u64) -> Result<String, String> {
+pub fn run_command_with_timeout(binary: &Path, args: &[&str], timeout_ms: u64) -> Result<String, String> {
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -359,6 +359,108 @@ pub fn force_stop_app(adb: &Path, serial: &str, package: &str) -> Result<(), Str
     Ok(())
 }
 
+/// 查询应用的所有 APK 路径（base + split），供导出/安装使用
+pub fn apk_paths(adb: &Path, serial: &str, package: &str) -> Result<Vec<String>, String> {
+    let output = run_command_with_timeout(
+        adb,
+        &["-s", serial, "shell", "pm", "path", package],
+        10000,
+    )?;
+    let mut paths = Vec::new();
+    for line in output.lines() {
+        let line = line.trim();
+        if let Some(path) = line.strip_prefix("package:") {
+            if !path.is_empty() {
+                paths.push(path.to_string());
+            }
+        }
+    }
+    if paths.is_empty() {
+        return Err(format!("未找到应用 {} 的 APK 路径（系统应用可能无法提取）", package));
+    }
+    Ok(paths)
+}
+
+/// 从设备拉取 APK 到本地目录，返回本地文件列表
+/// name_prefix 为 Some 时用它作为文件名（导出到本机用包名），否则用远端原始文件名
+pub fn pull_apks(
+    adb: &Path,
+    serial: &str,
+    remote_paths: &[String],
+    local_dir: &Path,
+    name_prefix: Option<&str>,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    std::fs::create_dir_all(local_dir).map_err(|e| format!("创建临时目录失败: {}", e))?;
+    let mut locals = Vec::new();
+    for (index, remote) in remote_paths.iter().enumerate() {
+        let file_name = remote
+            .rsplit('/')
+            .next()
+            .unwrap_or("base.apk")
+            .to_string();
+        let name = match name_prefix {
+            Some(prefix) if remote_paths.len() > 1 => format!("{}_{}_{}", prefix, index, file_name),
+            Some(prefix) => format!("{}.apk", prefix),
+            None if remote_paths.len() > 1 => format!("{}_{}", index, file_name),
+            None => file_name,
+        };
+        let local = local_dir.join(name);
+        let local_str = local.to_string_lossy().to_string();
+        let output = run_command_with_timeout(
+            adb,
+            &["-s", serial, "pull", remote, &local_str],
+            120000,
+        )?;
+        let lower = output.to_lowercase();
+        if lower.contains("error") || !local.exists() {
+            return Err(format!("拉取 APK 失败 {}: {}", remote, output.trim()));
+        }
+        locals.push(local);
+    }
+    Ok(locals)
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallFlags {
+    pub replace_existing: bool, // -r
+    pub allow_downgrade: bool,  // -d
+    pub grant_permissions: bool, // -g
+    pub allow_test: bool,       // -t
+}
+
+/// 安装 APK 到目标设备。多个文件自动使用 install-multiple。
+pub fn install_apks(
+    adb: &Path,
+    serial: &str,
+    locals: &[std::path::PathBuf],
+    flags: &InstallFlags,
+) -> Result<String, String> {
+    if locals.is_empty() {
+        return Err("没有可安装的 APK 文件".into());
+    }
+    let mut args: Vec<String> = vec!["-s".into(), serial.into()];
+    if locals.len() > 1 {
+        args.push("install-multiple".into());
+    } else {
+        args.push("install".into());
+    }
+    if flags.replace_existing { args.push("-r".into()); }
+    if flags.allow_downgrade { args.push("-d".into()); }
+    if flags.grant_permissions { args.push("-g".into()); }
+    if flags.allow_test { args.push("-t".into()); }
+    for path in locals {
+        args.push(path.to_string_lossy().to_string());
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = run_command_with_timeout(adb, &refs, 180000)?;
+    let lower = output.to_lowercase();
+    if lower.contains("failure") || lower.contains("error:") {
+        return Err(output.trim().to_string());
+    }
+    Ok(output.trim().to_string())
+}
+
 /// 探测常见本地模拟器 adb 端口并自动连接（MuMu/夜神/LDPlayer/MEmu 等）
 pub fn connect_local_emulators(adb: &Path) -> Vec<String> {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
@@ -422,10 +524,33 @@ pub fn connect(adb: &Path, ip: &str) -> String {
     run_output(adb, &["connect", &addr]).trim().to_string()
 }
 
+/// 断开 adb 连接（仅网络地址有效）
+pub fn disconnect(adb: &Path, serial: &str) -> String {
+    run_output(adb, &["disconnect", serial]).trim().to_string()
+}
+
 /// 带超时的 adb connect：避免不可达地址卡住整个命令
 pub fn connect_with_timeout(adb: &Path, ip: &str, timeout_ms: u64) -> Result<String, String> {
     let addr = if ip.contains(':') { ip.to_string() } else { format!("{}:5555", ip) };
     run_command_with_timeout(adb, &["connect", &addr], timeout_ms).map(|text| text.trim().to_string())
+}
+
+/// Android 11+ 无线调试配对：adb pair <host>:<port> <6位配对码>
+/// 配对成功后仍需 adb connect 到无线调试页面显示的 IP:连接端口
+pub fn pair_device(
+    adb: &Path,
+    host: &str,
+    port: u16,
+    code: &str,
+) -> Result<String, String> {
+    let addr = format!("{}:{}", host.trim(), port);
+    let output = run_command_with_timeout(adb, &["pair", &addr, code.trim()], 15000)?;
+    let lower = output.to_lowercase();
+    if lower.contains("successfully paired") || lower.contains("paired to") {
+        Ok(output.trim().to_string())
+    } else {
+        Err(output.trim().to_string())
+    }
 }
 
 pub fn binary_info(app: &AppHandle, adb_custom: &str, scrcpy_custom: &str) -> BinaryInfo {

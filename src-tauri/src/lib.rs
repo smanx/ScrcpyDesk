@@ -4,7 +4,7 @@ mod config;
 mod scrcpy;
 mod window_focus;
 
-use adb::{BinaryInfo, Device};
+use adb::{BinaryInfo, Device, InstallFlags};
 use apps::AppEntry;
 use config::{AppConfigStore, ConfigPatch, ConfigValues, DeviceRecord, EffectiveConfig};
 use scrcpy::{CastFailure, CastRequest, SessionInfo, SessionManager};
@@ -24,6 +24,15 @@ struct AppState {
 struct DeviceInfo {
     serial: String,
     android_version: u32,
+}
+
+/// 单台设备的安装结果，供前端明确判断成功/失败
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallOutcome {
+    serial: String,
+    success: bool,
+    message: String,
 }
 
 fn debug_log(app: &AppHandle, message: &str) {
@@ -185,8 +194,13 @@ async fn list_devices(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<
         if path.as_os_str().is_empty() {
             Err("未找到 adb。请在设置中指定路径，或运行 npm run binaries。".into())
         } else {
-            let devices = adb::list_devices(&path);
+            let all_devices = adb::list_devices(&path);
             let mut cfg = config.lock().unwrap();
+            // 用户移除过的设备：既不写回历史，也不返回给前端展示
+            let devices: Vec<Device> = all_devices
+                .into_iter()
+                .filter(|device| !cfg.removed_devices.contains(&device.serial))
+                .collect();
             for device in &devices {
                 if let Some(record) = cfg.device_history.iter_mut().find(|r| r.serial == device.serial) {
                     record.name = device.name.clone();
@@ -308,6 +322,82 @@ async fn lock_device(app: AppHandle, serial: String, state: State<'_, AppState>)
     .await?
 }
 
+/// 移除设备：断开 adb 连接并从历史记录中删除
+#[tauri::command]
+async fn remove_device(
+    app: AppHandle,
+    serial: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        // 网络地址才需要 adb disconnect
+        if serial.contains(':') && !path.as_os_str().is_empty() {
+            adb::disconnect(&path, &serial);
+        }
+        let mut cfg = config.lock().unwrap();
+        cfg.device_history.retain(|r| r.serial != serial);
+        cfg.wifi_history.retain(|ip| ip != &serial);
+        // 只有网络设备（IP:端口）加入永久黑名单；USB 设备物理连着，刷新应能重新发现
+        if serial.contains(':') && !cfg.removed_devices.contains(&serial) {
+            cfg.removed_devices.push(serial.clone());
+        }
+        let _ = config::save(&app, &cfg);
+        Ok(())
+    })
+    .await?
+}
+
+/// 恢复已移除的设备：从黑名单移除并重新加入历史
+#[tauri::command]
+async fn restore_device(
+    app: AppHandle,
+    serial: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let mut cfg = config.lock().unwrap();
+        cfg.removed_devices.retain(|s| s != &serial);
+        if !cfg.device_history.iter().any(|r| r.serial == serial) {
+            cfg.device_history.push(DeviceRecord {
+                serial: serial.clone(),
+                name: serial.clone(),
+                transport: if serial.contains(':') { "wifi".into() } else { "usb".into() },
+            });
+        }
+        let _ = config::save(&app, &cfg);
+        Ok(())
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn pair_device(
+    app: AppHandle,
+    host: String,
+    port: u16,
+    code: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        adb::pair_device(&path, &host, port, &code)
+    })
+    .await?
+}
+
 #[tauri::command]
 async fn connect_device(
     app: AppHandle,
@@ -324,7 +414,21 @@ async fn connect_device(
             return Err("未找到 adb。".into());
         }
         let result = adb::connect_with_timeout(&path, &ip, 8000)?;
+        let lower = result.to_lowercase();
+        if lower.contains("unable to connect") || lower.contains("error") {
+            return Err(result);
+        }
+        // adb connect 返回 "connected" 不代表真的连上了（设备可能立刻掉线）。
+        // 用 adb devices 确认设备确实在线，避免"提示成功但列表里没有"。
+        let online = adb::list_devices(&path)
+            .iter()
+            .any(|d| d.serial == ip && d.state == "device");
+        if !online {
+            return Err(format!("连接未生效，设备未在线。请确认设备无线调试已开启且在同一局域网。\nadb 输出: {}", result.trim()));
+        }
         let mut cfg = config.lock().unwrap();
+        // 用户主动重连，从移除列表里恢复
+        cfg.removed_devices.retain(|s| s != &ip);
         if !cfg.wifi_history.contains(&ip) {
             cfg.wifi_history.push(ip.clone());
         }
@@ -336,10 +440,6 @@ async fn connect_device(
             });
         }
         let _ = config::save(&app, &cfg);
-        let lower = result.to_lowercase();
-        if lower.contains("unable to connect") || lower.contains("error") {
-            return Err(result);
-        }
         Ok(result)
     })
     .await?
@@ -633,8 +733,123 @@ fn send_shortcut(
     }
 }
 
+/// 从本机 APK 安装到目标设备
+#[tauri::command]
+async fn install_from_local(
+    app: AppHandle,
+    serial: String,
+    paths: Vec<String>,
+    flags: InstallFlags,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let adb_path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if adb_path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        let locals: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+        for path in &locals {
+            if !path.exists() {
+                return Err(format!("文件不存在: {}", path.display()));
+            }
+        }
+        adb::install_apks(&adb_path, &serial, &locals, &flags)
+    })
+    .await?
+}
+
+/// 从源设备提取应用 APK 并安装到目标设备（可多台）
+#[tauri::command]
+async fn export_and_install(
+    app: AppHandle,
+    source_serial: String,
+    package: String,
+    target_serials: Vec<String>,
+    flags: InstallFlags,
+    state: State<'_, AppState>,
+) -> Result<Vec<InstallOutcome>, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let adb_path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if adb_path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+
+        // 1) 提取源设备 APK 到本地临时目录
+        let remotes = adb::apk_paths(&adb_path, &source_serial, &package)?;
+        let safe_package: String = package
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let temp_dir = config::data_dir(&app)
+            .join("apk-cache")
+            .join(format!("{}_{}", stamp, safe_package));
+        let locals = adb::pull_apks(&adb_path, &source_serial, &remotes, &temp_dir, None)?;
+
+        // 2) 逐台安装（单台失败不影响其他台）
+        let mut results = Vec::new();
+        for target in &target_serials {
+            match adb::install_apks(&adb_path, target, &locals, &flags) {
+                Ok(message) => results.push(InstallOutcome {
+                    serial: target.clone(),
+                    success: true,
+                    message,
+                }),
+                Err(message) => results.push(InstallOutcome {
+                    serial: target.clone(),
+                    success: false,
+                    message,
+                }),
+            }
+        }
+        Ok(results)
+    })
+    .await?
+}
+
+/// 从设备导出应用 APK 到用户选择的本地目录
+#[tauri::command]
+async fn export_apk_to_local(
+    app: AppHandle,
+    serial: String,
+    package: String,
+    target_dir: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let adb_path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if adb_path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        let remotes = adb::apk_paths(&adb_path, &serial, &package)?;
+        let dir = std::path::PathBuf::from(&target_dir);
+        let locals = adb::pull_apks(&adb_path, &serial, &remotes, &dir, Some(&package))?;
+        Ok(locals
+            .iter()
+            .map(|path| path.to_string_lossy().to_string())
+            .collect())
+    })
+    .await?
+}
+
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let cfg = config::load(app.handle());
             let controller_pos = cfg.controller_pos;
@@ -688,6 +903,12 @@ pub fn run() {
             send_key_event,
             send_device_action,
             send_shortcut,
+            install_from_local,
+            export_and_install,
+            export_apk_to_local,
+            pair_device,
+            remove_device,
+            restore_device,
             get_controller_prefs,
             show_controller,
             auto_hide_controller,

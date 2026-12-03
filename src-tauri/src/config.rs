@@ -153,6 +153,8 @@ pub struct AppConfigStore {
     pub wifi_history: Vec<String>,
     /// 曾出现过的设备（含当前离线），用于在设备页完整展示
     pub device_history: Vec<DeviceRecord>,
+    /// 用户主动移除的设备，刷新时不再自动加回历史
+    pub removed_devices: Vec<String>,
     /// 投屏悬浮遥控器窗口位置（物理像素）
     pub controller_pos: Option<(i32, i32)>,
     /// 投屏悬浮遥控器是否处于展开态
@@ -179,6 +181,7 @@ impl Default for AppConfigStore {
             last_device: String::new(),
             wifi_history: Vec::new(),
             device_history: Vec::new(),
+            removed_devices: Vec::new(),
             controller_pos: None,
             controller_expanded: true,
             controller_tab: "device".into(),

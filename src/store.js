@@ -423,6 +423,8 @@ export async function connectDeviceBySerial(serial) {
   try {
     await invoke('connect_device', { ip: serial })
     notify({ type: 'success', text: t('deviceConnected', { name: serial }) })
+    // connect_device 会写入 device_history，前端需重载配置才能显示离线历史设备
+    await reloadConfig()
     await refreshDevices()
     return true
   } catch (e) {
@@ -431,6 +433,31 @@ export async function connectDeviceBySerial(serial) {
   } finally {
     state.connecting[serial] = false
   }
+}
+
+// Android 11+ 无线调试配对：addr 是 "IP:配对端口"，code 是 6 位配对码
+export async function pairWifiDevice(addr, code) {
+  const [host, portStr] = addr.split(':')
+  const port = Number(portStr)
+  const pairResult = await invoke('pair_device', { host, port, code })
+  // 配对成功后自动连接：连接端口与配对端口相同（页面显示的地址）
+  const connectResult = await invoke('connect_device', { ip: addr })
+  await reloadConfig()
+  await refreshDevices()
+  return { pairResult, connectResult, connectIp: addr }
+}
+
+// 移除设备：断开连接并从历史删除
+export async function removeDevice(serial) {
+  await invoke('remove_device', { serial })
+  await reloadConfig()
+  await refreshDevices()
+}
+
+export async function restoreDevice(serial) {
+  await invoke('restore_device', { serial })
+  await reloadConfig()
+  await refreshDevices()
 }
 
 export async function connectWifi(ip) {
@@ -503,4 +530,46 @@ export async function toggleStar(packageName) {
     package: packageName,
   })
   state.config = { ...state.config, starred: { ...state.config.starred, [state.selectedSerial]: stars } }
+}
+
+// 本机 APK 选择（可多选）
+export async function pickApkFiles() {
+  const { open } = await import('@tauri-apps/plugin-dialog')
+  const selected = await open({
+    multiple: true,
+    filters: [{ name: 'APK', extensions: ['apk'] }],
+  })
+  if (!selected) return []
+  return Array.isArray(selected) ? selected : [selected]
+}
+
+// 从本机安装 APK 到目标设备
+export async function installFromLocal(serial, paths, flags) {
+  return await invoke('install_from_local', { serial, paths, flags })
+}
+
+// 从源设备提取应用 APK 装到多台目标设备
+export async function exportAndInstall(sourceSerial, packageName, targetSerials, flags) {
+  return await invoke('export_and_install', {
+    sourceSerial,
+    package: packageName,
+    targetSerials,
+    flags,
+  })
+}
+
+// 选择本地保存目录
+export async function pickSaveDir() {
+  const { open } = await import('@tauri-apps/plugin-dialog')
+  const selected = await open({ directory: true, multiple: false })
+  return selected || null
+}
+
+// 从设备导出应用 APK 到本地目录
+export async function exportApkToLocal(serial, packageName, targetDir) {
+  return await invoke('export_apk_to_local', {
+    serial,
+    package: packageName,
+    targetDir,
+  })
 }
