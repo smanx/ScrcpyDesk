@@ -17,6 +17,9 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             rust_targets: x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            rust_targets: aarch64-pc-windows-msvc
           - os: macos-latest
             target: universal-apple-darwin
             # universal 是 Tauri 的打包目标；rustup 需要分别安装两个架构

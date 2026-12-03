@@ -51,7 +51,8 @@ const PLATFORM_TOOLS = {
 
 const PLANS = {
   win32: [
-    { key: 'windows-x86_64', os: 'windows', exe: '.exe', asset: /^scrcpy-win64-.*\.zip$/i },
+    { key: 'windows-x86_64', os: 'windows', exe: '.exe', asset: /^scrcpy-win64-.*\.zip$/i, arch: 'x64' },
+    { key: 'windows-aarch64', os: 'windows', exe: '.exe', asset: /^scrcpy-winarm64-.*\.zip$/i, arch: 'arm64' },
   ],
   darwin: [
     { key: 'macos-aarch64', os: 'darwin', exe: '', asset: /^scrcpy-macos-aarch64-.*\.tar\.gz$/i },
@@ -107,8 +108,13 @@ function versionOf(binary, flag) {
 }
 
 async function main() {
-  const plans = PLANS[process.platform]
+  let plans = PLANS[process.platform]
   if (!plans) throw new Error(`不支持的操作系统: ${process.platform}`)
+  // Windows 上按 runner 架构只拉取对应的 scrcpy（x64 runner 不拉 winarm64，反之亦然）
+  if (process.platform === 'win32') {
+    plans = plans.filter((plan) => plan.arch === process.arch)
+    if (!plans.length) throw new Error(`不支持的 Windows 架构: ${process.arch}`)
+  }
 
   console.log('获取 scrcpy 最新 Release 信息 ...')
   const res = await fetchWithRetry(
