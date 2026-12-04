@@ -29,6 +29,8 @@ jobs:
             rust_targets: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     name: build (${{ matrix.os }})
+    # 兜底：任何步骤卡死最多 45 分钟自动取消（历史最慢一次是 30 分钟）
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,10 +39,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_targets }}
+      # 拆成两个 step：apt update 是历史上偶发卡死 25 分钟的步骤，
+      # 独立出来后既能从 Actions 页面直接看出是谁慢，也能单独设超时。
+      - name: apt update
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        # 源无响应时快速失败重试，避免 apt 默认的长 TCP 超时把整条流水线拖到 30 分钟
+        run: sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
+        timeout-minutes: 10
+        shell: bash
         run: |
-          sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
             build-essential \
@@ -97,6 +108,7 @@ jobs:
     name: Publish release
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v4
