@@ -27,10 +27,21 @@ pub struct ConfigValues {
     pub stay_awake: bool,
     pub wake_mode: String,
     pub screen_off: bool,
+    /// 断开时操作：none（不干预）/ screen_off（熄屏）/ restore_backlight（恢复背光）
+    pub disconnect_action: String,
+    // 以下两个字段保留兼容旧配置，新逻辑统一用 disconnect_action
     pub lock_on_close: bool,
     pub restore_backlight: bool,
     pub auto_reconnect: bool,
     pub hide_app_on_close: bool,
+    /// 是否双向同步剪贴板（scrcpy 默认开启，关闭时加 --no-clipboard-autosync）
+    pub clipboard_sync: bool,
+    /// 键盘输入模式：sdk（支持 PC 输入法中文，推荐）/ uhid（物理键盘，仅设备端输入法）
+    pub keyboard_mode: String,
+    /// 字母和空格作为文本事件注入（中文输入法需要，避免拼音被当成按键）
+    pub prefer_text: bool,
+    /// 输入法显示策略：local（投屏窗口）/ fallback / hide
+    pub ime_policy: String,
 }
 
 impl Default for ConfigValues {
@@ -47,10 +58,15 @@ impl Default for ConfigValues {
             stay_awake: true,
             wake_mode: "keep_active".into(),
             screen_off: false,
+            disconnect_action: "none".into(),
             lock_on_close: false,
-            restore_backlight: true,
+            restore_backlight: false,
             auto_reconnect: false,
             hide_app_on_close: true,
+            clipboard_sync: true,
+            keyboard_mode: "sdk".into(),
+            prefer_text: true,
+            ime_policy: "local".into(),
         }
     }
 }
@@ -82,6 +98,8 @@ pub struct ConfigPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen_off: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub disconnect_action: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lock_on_close: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restore_backlight: Option<bool>,
@@ -89,6 +107,14 @@ pub struct ConfigPatch {
     pub auto_reconnect: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide_app_on_close: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clipboard_sync: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyboard_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefer_text: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ime_policy: Option<String>,
 }
 
 impl ConfigPatch {
@@ -105,10 +131,19 @@ impl ConfigPatch {
         if let Some(v) = self.stay_awake { values.stay_awake = v; sources.insert("stay_awake".into(), source.into()); }
         if let Some(v) = &self.wake_mode { values.wake_mode = v.clone(); sources.insert("wake_mode".into(), source.into()); }
         if let Some(v) = self.screen_off { values.screen_off = v; sources.insert("screen_off".into(), source.into()); }
+        if let Some(v) = &self.disconnect_action { values.disconnect_action = v.clone(); sources.insert("disconnect_action".into(), source.into()); }
         if let Some(v) = self.lock_on_close { values.lock_on_close = v; sources.insert("lock_on_close".into(), source.into()); }
         if let Some(v) = self.restore_backlight { values.restore_backlight = v; sources.insert("restore_backlight".into(), source.into()); }
         if let Some(v) = self.auto_reconnect { values.auto_reconnect = v; sources.insert("auto_reconnect".into(), source.into()); }
         if let Some(v) = self.hide_app_on_close { values.hide_app_on_close = v; sources.insert("hide_app_on_close".into(), source.into()); }
+        if let Some(v) = self.clipboard_sync { values.clipboard_sync = v; sources.insert("clipboard_sync".into(), source.into()); }
+        if let Some(v) = &self.keyboard_mode {
+            if !v.is_empty() { values.keyboard_mode = v.clone(); sources.insert("keyboard_mode".into(), source.into()); }
+        }
+        if let Some(v) = self.prefer_text { values.prefer_text = v; sources.insert("prefer_text".into(), source.into()); }
+        if let Some(v) = &self.ime_policy {
+            if !v.is_empty() { values.ime_policy = v.clone(); sources.insert("ime_policy".into(), source.into()); }
+        }
     }
 
     /// 合并另一层的覆盖（同字段以新值为准）
@@ -124,10 +159,15 @@ impl ConfigPatch {
         if other.stay_awake.is_some() { self.stay_awake = other.stay_awake; }
         if other.wake_mode.is_some() { self.wake_mode = other.wake_mode.clone(); }
         if other.screen_off.is_some() { self.screen_off = other.screen_off; }
+        if other.disconnect_action.is_some() { self.disconnect_action = other.disconnect_action.clone(); }
         if other.lock_on_close.is_some() { self.lock_on_close = other.lock_on_close; }
         if other.restore_backlight.is_some() { self.restore_backlight = other.restore_backlight; }
         if other.auto_reconnect.is_some() { self.auto_reconnect = other.auto_reconnect; }
         if other.hide_app_on_close.is_some() { self.hide_app_on_close = other.hide_app_on_close; }
+        if other.clipboard_sync.is_some() { self.clipboard_sync = other.clipboard_sync; }
+        if other.keyboard_mode.is_some() { self.keyboard_mode = other.keyboard_mode.clone(); }
+        if other.prefer_text.is_some() { self.prefer_text = other.prefer_text; }
+        if other.ime_policy.is_some() { self.ime_policy = other.ime_policy.clone(); }
     }
 }
 
@@ -171,7 +211,7 @@ pub struct AppConfigStore {
 impl Default for AppConfigStore {
     fn default() -> Self {
         Self {
-            version: 5,
+            version: 7,
             defaults: ConfigValues::default(),
             devices: HashMap::new(),
             apps: HashMap::new(),
@@ -201,7 +241,7 @@ pub struct EffectiveConfig {
 pub fn resolve(cfg: &AppConfigStore, serial: &str, package: Option<&str>) -> EffectiveConfig {
     let mut values = cfg.defaults.clone();
     let mut sources = HashMap::new();
-    for key in ["audio_mode", "quality", "resolution", "flex", "dpi", "bitrate", "fullscreen", "record", "stay_awake", "wake_mode", "screen_off", "lock_on_close", "restore_backlight", "auto_reconnect", "hide_app_on_close"] {
+    for key in ["audio_mode", "quality", "resolution", "flex", "dpi", "bitrate", "fullscreen", "record", "stay_awake", "wake_mode", "screen_off", "disconnect_action", "lock_on_close", "restore_backlight", "auto_reconnect", "hide_app_on_close", "clipboard_sync", "keyboard_mode", "prefer_text", "ime_policy"] {
         sources.insert(key.to_string(), "default".to_string());
     }
     if let Some(patch) = cfg.devices.get(serial) {
@@ -267,10 +307,15 @@ fn migrate(value: &Value) -> AppConfigStore {
         stay_awake: get_bool(value, "stay_awake", true),
         wake_mode: if get_bool(value, "stay_awake", true) { "keep_active".into() } else { "none".into() },
         screen_off: get_bool(value, "screen_off", false),
+        disconnect_action: get_str(value, "disconnect_action", "none"),
         lock_on_close: get_bool(value, "lock_on_close", false),
-        restore_backlight: get_bool(value, "restore_backlight", true),
+        restore_backlight: get_bool(value, "restore_backlight", false),
         auto_reconnect: get_bool(value, "auto_reconnect", false),
         hide_app_on_close: get_bool(value, "hide_app_on_close", true),
+        clipboard_sync: get_bool(value, "clipboard_sync", true),
+        keyboard_mode: get_str(value, "keyboard_mode", "sdk"),
+        prefer_text: get_bool(value, "prefer_text", true),
+        ime_policy: get_str(value, "ime_policy", "local"),
     };
     cfg
 }
@@ -327,6 +372,61 @@ fn upgrade(cfg: &mut AppConfigStore) {
                 .collect();
         }
         cfg.version = 5;
+    }
+    if cfg.version < 6 {
+        // v5 默认把键盘设为 uhid，但 uhid 只发 HID 扫描码、丢弃 PC 输入法中文（text event）。
+        // 迁移回 sdk 并开启 prefer_text，让 PC 输入法中文可用。
+        if cfg.defaults.keyboard_mode == "uhid" {
+            cfg.defaults.keyboard_mode = "sdk".into();
+        }
+        cfg.defaults.prefer_text = true;
+        for patch in cfg.devices.values_mut() {
+            if patch.keyboard_mode.as_deref() == Some("uhid") {
+                patch.keyboard_mode = Some("sdk".into());
+            }
+            if patch.prefer_text.is_none() {
+                patch.prefer_text = Some(true);
+            }
+        }
+        for apps in cfg.apps.values_mut() {
+            for patch in apps.values_mut() {
+                if patch.keyboard_mode.as_deref() == Some("uhid") {
+                    patch.keyboard_mode = Some("sdk".into());
+                }
+                if patch.prefer_text.is_none() {
+                    patch.prefer_text = Some(true);
+                }
+            }
+        }
+        cfg.version = 6;
+    }
+    if cfg.version < 7 {
+        // v6 用 lock_on_close / restore_backlight 两个布尔表达断开时操作，语义混乱且与
+        // scrcpy CleanUp 竞争导致勾了锁屏仍被点亮。改为单一三档 disconnect_action。
+        // 旧 lock_on_close=true 的用户期望断开熄屏，迁移为 screen_off。
+        fn to_action(lock: bool, _restore: bool) -> String {
+            if lock { "screen_off".into() } else { "none".into() }
+        }
+        cfg.defaults.disconnect_action = to_action(cfg.defaults.lock_on_close, cfg.defaults.restore_backlight);
+        for patch in cfg.devices.values_mut() {
+            if patch.disconnect_action.is_none() {
+                patch.disconnect_action = Some(to_action(
+                    patch.lock_on_close.unwrap_or(cfg.defaults.lock_on_close),
+                    patch.restore_backlight.unwrap_or(cfg.defaults.restore_backlight),
+                ));
+            }
+        }
+        for apps in cfg.apps.values_mut() {
+            for patch in apps.values_mut() {
+                if patch.disconnect_action.is_none() {
+                    patch.disconnect_action = Some(to_action(
+                        patch.lock_on_close.unwrap_or(cfg.defaults.lock_on_close),
+                        patch.restore_backlight.unwrap_or(cfg.defaults.restore_backlight),
+                    ));
+                }
+            }
+        }
+        cfg.version = 7;
     }
 }
 
@@ -407,7 +507,7 @@ mod tests {
         upgrade(&mut cfg);
         assert_eq!(cfg.defaults.quality, "auto");
         assert_eq!(cfg.defaults.resolution, "local");
-        assert_eq!(cfg.version, 5);
+        assert_eq!(cfg.version, 7);
 
         let mut explicit = AppConfigStore::default();
         explicit.version = 2;

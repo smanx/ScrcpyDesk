@@ -294,7 +294,7 @@ function sessionSummary(sessions) {
   return sessions.map((s) => `${s.serial}/${s.app || 'mirror'}`).join(',') || '(none)'
 }
 
-async function hideAppAfterCast(serial, packageName) {
+async function hideAppAfterCast(serial, packageName, mode) {
   if (!packageName) return
   // 等 scrcpy 自身清理完成再结束应用，避免和虚拟屏销毁过程竞争
   await new Promise((resolve) => setTimeout(resolve, 800))
@@ -307,50 +307,81 @@ async function hideAppAfterCast(serial, packageName) {
       return
     }
     const effective = await invoke('get_effective_config', { serial, package: packageName })
-    if (effective.values.hide_app_on_close) {
-      await logCastEvent('hideApp: force-stop')
-      await invoke('force_stop_app', { serial, package: packageName })
-      await logCastEvent(`hideApp: done power=${await getPowerState(serial)}`)
-    } else {
+    if (!effective.values.hide_app_on_close) {
       await logCastEvent('hideApp: disabled by config')
+      return
     }
+    // 扩展投屏由 scrcpy 的虚拟屏销毁机制处理（连接属性 --no-vd-destroy-content），
+    // 只有镜像投屏（无虚拟屏）才需要事后 force-stop 来隐藏应用。
+    if (mode !== 'mirror') {
+      await logCastEvent('hideApp: extended handled by scrcpy vd-destroy, skip force-stop')
+      return
+    }
+    await logCastEvent('hideApp: mirror force-stop')
+    await invoke('force_stop_app', { serial, package: packageName })
+    await logCastEvent(`hideApp: done power=${await getPowerState(serial)}`)
   } catch (e) {
     await logCastEvent(`hideApp: error=${String(e)}`)
   }
 }
 
+// 等待屏幕状态稳定：scrcpy 退出后 CleanUp 是独立进程，会稍后才恢复亮屏。
+// 连续两次读取到相同状态才认为稳定，避免我们的操作和 CleanUp 竞争。
+async function waitStablePower(serial) {
+  let last = await getPowerState(serial)
+  for (let i = 0; i < 10; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const cur = await getPowerState(serial)
+    if (cur === last) return cur
+    last = cur
+  }
+  return last
+}
+
+function isPowerOn(text) {
+  return text === 'awake' || text === 'Awake' || String(text).toLowerCase().includes('awake')
+}
+
 async function lockIfLastSession(serial, packageName = null) {
-  // 稍等一下，让另一个会话的状态在后端稳定下来
+  // 先确认这是设备上最后一个会话
   await new Promise((resolve) => setTimeout(resolve, 400))
   try {
     const live = await invoke('list_sessions')
-    await logCastEvent(`lockCheck: serial=${serial} live=${sessionSummary(live)} power=${await getPowerState(serial)}`)
-    // 同一个物理设备可能同时有 USB 和 WiFi 两个 serial，用设备名再兜底判断一次
     const deviceName = state.devices.find((d) => d.serial === serial)?.name
     const sameDevice = (session) =>
       session.serial === serial ||
       (deviceName && state.devices.find((d) => d.serial === session.serial)?.name === deviceName)
     if (live.some(sameDevice)) {
-      await logCastEvent('lockCheck: skip (other session on device)')
-      return
-    }
-    await new Promise((resolve) => setTimeout(resolve, 600))
-    const recheck = await invoke('list_sessions')
-    await logCastEvent(`lockCheck: recheck=${sessionSummary(recheck)} power=${await getPowerState(serial)}`)
-    if (recheck.some(sameDevice)) {
-      await logCastEvent('lockCheck: skip after recheck')
+      await logCastEvent(`lockCheck: skip (other session on device) serial=${serial}`)
       return
     }
     const effective = await invoke('get_effective_config', { serial, package: packageName })
-    if (effective.values.lock_on_close) {
-      await logCastEvent('lockCheck: LOCK device')
-      await invoke('lock_device', { serial })
-      await logCastEvent(`lockCheck: locked power=${await getPowerState(serial)}`)
-    } else {
-      await logCastEvent('lockCheck: lock disabled by config')
+    const action = effective.values.disconnect_action || 'none'
+    await logCastEvent(`disconnectAction: serial=${serial} action=${action}`)
+    if (action === 'none') {
+      await logCastEvent('disconnectAction: none, do nothing')
+      return
+    }
+    // 等 scrcpy CleanUp 完成、屏幕状态稳定后再做幂等操作
+    const stable = await waitStablePower(serial)
+    await logCastEvent(`disconnectAction: stable power=${stable}`)
+    if (action === 'screen_off') {
+      if (isPowerOn(stable)) {
+        await logCastEvent('disconnectAction: screen off')
+        await invoke('set_screen_off_cmd', { serial })
+      } else {
+        await logCastEvent('disconnectAction: already off, skip')
+      }
+    } else if (action === 'restore_backlight') {
+      if (!isPowerOn(stable)) {
+        await logCastEvent('disconnectAction: restore backlight')
+        await invoke('set_screen_on', { serial })
+      } else {
+        await logCastEvent('disconnectAction: already on, skip')
+      }
     }
   } catch (e) {
-    await logCastEvent(`lockCheck: error=${String(e)}`)
+    await logCastEvent(`disconnectAction: error=${String(e)}`)
   }
 }
 
@@ -362,7 +393,7 @@ export async function stopCast(id) {
     const stopped = state.sessions.find((s) => s.id === id)
     state.sessions = state.sessions.filter((s) => s.id !== id)
     if (stopped) {
-      await hideAppAfterCast(stopped.serial, stopped.app)
+      await hideAppAfterCast(stopped.serial, stopped.app, stopped.mode)
       await lockIfLastSession(stopped.serial, stopped.app)
     }
     notify({ type: 'success', text: t('toastStopped') })
@@ -403,11 +434,11 @@ export async function refreshSessions() {
         if (effective.values.auto_reconnect) {
           const reconnected = await startCast({ mode: lost.mode, app: lost.app })
           if (!reconnected) {
-            await hideAppAfterCast(lost.serial, lost.app)
+            await hideAppAfterCast(lost.serial, lost.app, lost.mode)
             await lockIfLastSession(lost.serial, lost.app)
           }
         } else {
-          await hideAppAfterCast(lost.serial, lost.app)
+          await hideAppAfterCast(lost.serial, lost.app, lost.mode)
           await lockIfLastSession(lost.serial, lost.app)
         }
       } catch (_) { /* 静默 */ } finally {

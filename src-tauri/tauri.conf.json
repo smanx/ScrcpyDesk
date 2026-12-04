@@ -52,6 +52,6 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": ["bin/**/*"]
+    "resources": ["bin/**/*", "resources/*"]
   }
 }

@@ -322,6 +322,40 @@ async fn lock_device(app: AppHandle, serial: String, state: State<'_, AppState>)
     .await?
 }
 
+/// 点亮屏幕（幂等）
+#[tauri::command]
+async fn set_screen_on(app: AppHandle, serial: String, state: State<'_, AppState>) -> Result<(), String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        adb::set_screen_on(&path, &serial)
+    })
+    .await?
+}
+
+/// 熄灭屏幕（幂等）
+#[tauri::command]
+async fn set_screen_off_cmd(app: AppHandle, serial: String, state: State<'_, AppState>) -> Result<(), String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        adb::set_screen_off(&path, &serial)
+    })
+    .await?
+}
+
 /// 移除设备：断开 adb 连接并从历史记录中删除
 #[tauri::command]
 async fn remove_device(
@@ -674,6 +708,157 @@ async fn send_key_event(
 }
 
 #[tauri::command]
+async fn send_key_combination(
+    id: String,
+    keys: Vec<u32>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    let sessions = state.sessions.clone();
+    blocking(move || {
+        let session = sessions
+            .get(&id)
+            .ok_or_else(|| "会话不存在或已结束".to_string())?;
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        adb::send_keycombination(&path, &session.serial, &keys, session.display_id)
+    })
+    .await?
+}
+
+// ── ADBKeyboard：中文等 Unicode 输入 ──
+
+/// 检测当前会话设备是否装了 ADBKeyboard
+#[tauri::command]
+async fn check_adbkeyboard(
+    id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let config = state.config.clone();
+    let sessions = state.sessions.clone();
+    blocking(move || {
+        let session = sessions
+            .get(&id)
+            .ok_or_else(|| "会话不存在或已结束".to_string())?;
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        Ok(adb::has_adbkeyboard(&path, &session.serial))
+    })
+    .await?
+}
+
+/// 安装内置 ADBKeyboard 并启用，返回切换前的输入法
+#[tauri::command]
+async fn setup_adbkeyboard(
+    id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    let sessions = state.sessions.clone();
+    blocking(move || {
+        let session = sessions
+            .get(&id)
+            .ok_or_else(|| "会话不存在或已结束".to_string())?;
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+        if !adb::has_adbkeyboard(&path, &session.serial) {
+            let apk = app
+                .path()
+                .resolve("resources/ADBKeyboard.apk", tauri::path::BaseDirectory::Resource)
+                .map_err(|e| format!("找不到内置输入法 APK: {}", e))?;
+            adb::install_adbkeyboard(&path, &session.serial, &apk)?;
+        }
+        adb::enable_adbkeyboard(&path, &session.serial)
+    })
+    .await?
+}
+
+/// 恢复原输入法
+#[tauri::command]
+async fn restore_ime(
+    id: String,
+    ime: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let config = state.config.clone();
+    let sessions = state.sessions.clone();
+    blocking(move || {
+        let session = sessions
+            .get(&id)
+            .ok_or_else(|| "会话不存在或已结束".to_string())?;
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        adb::restore_ime(&path, &session.serial, &ime)
+    })
+    .await?
+}
+
+/// 通过 ADBKeyboard 发送中文文本
+#[tauri::command]
+async fn adb_input_text(
+    id: String,
+    text: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    let sessions = state.sessions.clone();
+    blocking(move || {
+        let session = sessions
+            .get(&id)
+            .ok_or_else(|| "会话不存在或已结束".to_string())?;
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        adb::adb_input_text(&path, &session.serial, &text)
+    })
+    .await?
+}
+
+/// 通过 ADBKeyboard 发送带修饰键组合（如 Ctrl+A）
+#[tauri::command]
+async fn adb_input_meta(
+    id: String,
+    meta: u32,
+    keycode: u32,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let config = state.config.clone();
+    let sessions = state.sessions.clone();
+    blocking(move || {
+        let session = sessions
+            .get(&id)
+            .ok_or_else(|| "会话不存在或已结束".to_string())?;
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        adb::adb_input_meta(&path, &session.serial, meta, keycode)
+    })
+    .await?
+}
+
+#[tauri::command]
 async fn send_device_action(
     id: String,
     action: String,
@@ -891,6 +1076,8 @@ pub fn run() {
             enable_wifi_device,
             connect_local_emulators,
             lock_device,
+            set_screen_on,
+            set_screen_off_cmd,
             focus_session,
             force_stop_app,
             log_cast_event,
@@ -901,6 +1088,12 @@ pub fn run() {
             stop_cast,
             list_sessions,
             send_key_event,
+            send_key_combination,
+            check_adbkeyboard,
+            setup_adbkeyboard,
+            restore_ime,
+            adb_input_text,
+            adb_input_meta,
             send_device_action,
             send_shortcut,
             install_from_local,

@@ -38,6 +38,21 @@ const wakeOptions = computed(() => [
   { label: t('wakeStayAwake'), value: 'stay_awake' },
   { label: t('wakeNone'), value: 'none' },
 ])
+const keyboardOptions = computed(() => [
+  { label: t('keyboardSdk'), value: 'sdk' },
+  { label: t('keyboardUhid'), value: 'uhid' },
+  { label: t('keyboardDisabled'), value: 'disabled' },
+])
+const imeOptions = computed(() => [
+  { label: t('imeLocal'), value: 'local' },
+  { label: t('imeFallback'), value: 'fallback' },
+  { label: t('imeHide'), value: 'hide' },
+])
+const disconnectActionOptions = computed(() => [
+  { label: t('disactNone'), value: 'none' },
+  { label: t('disactScreenOff'), value: 'screen_off' },
+  { label: t('disactRestore'), value: 'restore_backlight' },
+])
 
 // 注意：模板不会自动展开普通对象里的 ref，所以选项必须在 computed 里取 .value
 const fields = computed(() => [
@@ -47,16 +62,19 @@ const fields = computed(() => [
   { key: 'fullscreen', labelKey: 'fullscreen', type: 'switch' },
   { key: 'record', labelKey: 'record', type: 'switch' },
   { key: 'wake_mode', labelKey: 'wakeMode', type: 'select', options: wakeOptions.value },
+  { key: 'clipboard_sync', labelKey: 'clipboardSync', type: 'switch', hintKey: 'clipboardSyncHint' },
+  { key: 'keyboard_mode', labelKey: 'keyboardMode', type: 'select', options: keyboardOptions.value, hintKey: 'keyboardModeHint' },
+  { key: 'prefer_text', labelKey: 'preferText', type: 'switch', hintKey: 'preferTextHint' },
+  { key: 'ime_policy', labelKey: 'imePolicy', type: 'select', options: imeOptions.value, hintKey: 'imePolicyHint' },
   { key: 'screen_off', labelKey: 'screenOff', type: 'switch' },
-  { key: 'disconnect_section', labelKey: 'disconnectActions', type: 'section' },
-  { key: 'lock_on_close', labelKey: 'lockOnClose', type: 'switch', hintKey: 'lockOnCloseHint' },
-  { key: 'restore_backlight', labelKey: 'restoreBacklight', type: 'switch', hintKey: 'restoreBacklightHint' },
-  { key: 'auto_reconnect', labelKey: 'autoReconnect', type: 'switch', hintKey: 'autoReconnectHint' },
   { key: 'hide_app_on_close', labelKey: 'hideAppOnClose', type: 'switch', hintKey: 'hideAppOnCloseHint' },
+  { key: 'disconnect_section', labelKey: 'disconnectActions', type: 'section' },
+  { key: 'disconnect_action', labelKey: 'disconnectAction', type: 'select', options: disconnectActionOptions.value, hintKey: 'disconnectActionHint' },
+  { key: 'auto_reconnect', labelKey: 'autoReconnect', type: 'switch', hintKey: 'autoReconnectHint' },
 ])
 const trackedKeys = [
   'audio_mode', 'quality', 'bitrate', 'fullscreen', 'record',
-  'wake_mode', 'screen_off', 'lock_on_close', 'restore_backlight',
+  'wake_mode', 'clipboard_sync', 'keyboard_mode', 'prefer_text', 'ime_policy', 'screen_off', 'disconnect_action',
   'auto_reconnect', 'hide_app_on_close', 'resolution', 'flex', 'dpi',
 ]
 
@@ -242,7 +260,7 @@ async function clear() {
           <div class="config-control">
             <n-select v-if="field.type === 'select'" v-model:value="form[field.key]" :options="field.options" size="small" class="control-select" />
             <n-slider v-else-if="field.type === 'slider'" v-model:value="form[field.key]" :min="2" :max="100" :step="1" class="control-slider" />
-            <n-switch v-else v-model:value="form[field.key]" class="switch-control" :disabled="field.key === 'restore_backlight' && form.lock_on_close" />
+            <n-switch v-else v-model:value="form[field.key]" class="switch-control" />
             <span v-if="field.hintKey" class="row-hint">{{ t(field.hintKey) }}</span>
           </div>
         </div>

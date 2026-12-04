@@ -199,6 +199,22 @@ fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_code
         _ => {}
     }
 
+    // scrcpy 默认双向同步剪贴板；关闭时显式禁用
+    if !cfg.clipboard_sync {
+        args.push("--no-clipboard-autosync".into());
+    }
+
+    // 键盘模式：sdk 支持 PC 输入法的 Unicode 文本（process_text）；uhid 只发扫描码，
+    // PC 输入法确认的中文（text event）会被丢弃，仅适合设备端输入法
+    let keyboard_mode = if cfg.keyboard_mode.is_empty() { "sdk" } else { &cfg.keyboard_mode };
+    args.push(format!("--keyboard={}", keyboard_mode));
+    // 中文输入法需要：拼音字母和空格走 text event，否则被当成按键发到设备导致确认后无字
+    if cfg.prefer_text {
+        args.push("--prefer-text".into());
+    }
+
+    // 输入法显示策略仅扩展投屏（副屏）支持，镜像模式传该参数会报错
+
     if cfg.fullscreen {
         args.push("-f".into());
     }
@@ -209,23 +225,33 @@ fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_code
         args.push(format!("--record={}", dir.join(format!("{}.mp4", now_ms())).display()));
     }
 
+    // 关闭手机屏幕：scrcpy 官方的 --turn-screen-off 会在收到输入时自动亮屏，
+    // 镜像与扩展投屏都应生效（之前只加在 extended 分支导致镜像模式不息屏）
+    if cfg.screen_off {
+        args.push("--turn-screen-off".into());
+    }
+
+    // 断开时操作档位2「断开后熄屏」：让 scrcpy 退出时主动熄屏。
+    // 用官方 --power-off-on-close，与 CleanUp 的亮屏恢复互斥（不会冲突）。
+    if cfg.disconnect_action == "screen_off" {
+        args.push("--power-off-on-close".into());
+    }
+
     if req.mode == "extended" {
         args.extend(extended_args(app, cfg));
-        // 关闭虚拟屏时把应用移到主屏而不是销毁，避免影响同设备上的其他虚拟屏
-        args.push("--no-vd-destroy-content".into());
+        // 输入法显示策略：local 让输入法弹在投屏窗口而非手机屏幕（仅副屏支持）
+        let ime_policy = if cfg.ime_policy.is_empty() { "local" } else { &cfg.ime_policy };
+        args.push(format!("--display-ime-policy={}", ime_policy));
+        // 连接属性：勾选「关闭投屏后不在手机显示」时，用 scrcpy 默认行为（关闭虚拟屏即销毁应用）；
+        // 不勾选时才加 --no-vd-destroy-content 把应用移回主屏继续显示。
+        if !cfg.hide_app_on_close {
+            args.push("--no-vd-destroy-content".into());
+        }
         // 唤醒策略：keep-active（官方推荐，不改全局设置）/ stay-awake / 不设置
         match cfg.wake_mode.as_str() {
             "keep_active" => args.push("--keep-active".into()),
             "stay_awake" => args.push("--stay-awake".into()),
             _ => {}
-        }
-        if cfg.screen_off {
-            args.push("--turn-screen-off".into());
-        }
-        // 锁屏不在 scrcpy 内做：多会话时必须等最后一个会话结束才锁，
-        // 因此由前端/应用层在会话消失时判断并调用 adb 关屏。
-        if !cfg.restore_backlight && !cfg.lock_on_close {
-            args.push("--no-cleanup".into());
         }
         if let Some(pkg) = &req.app {
             if !pkg.trim().is_empty() {

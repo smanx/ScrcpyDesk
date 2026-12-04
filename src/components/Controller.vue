@@ -16,6 +16,12 @@ const fps = ref(null)
 const skipped = ref(0)
 const cooldown = ref(false)
 const idle = ref(false)
+const textPanel = ref(false)
+const inputText = ref('')
+const adbKeyboardReady = ref(false)
+const previousIme = ref('')
+const imeSessionId = ref('') // 记录启用 ADBKeyboard 的会话，切换时恢复
+const inputBusy = ref(false)
 let idleTimer = null
 let timer = null
 let unlistenMove = null
@@ -55,9 +61,11 @@ const deviceActions = computed(() => [
   { code: 24, icon: '＋', label: t('volumeUp') },
   { code: 25, icon: '－', label: t('volumeDown') },
   { code: 26, icon: '⏻', label: t('remotePower') },
-  { code: 113, icon: '⧉', label: t('remoteCopy') },
-  { code: 115, icon: '✂', label: t('remoteCut') },
+  { code: 278, icon: '⧉', label: t('remoteCopy') },
+  { code: 277, icon: '✂', label: t('remoteCut') },
   { code: 279, icon: '📋', label: t('remotePaste') },
+  { keys: [113, 29], icon: '▣', label: t('remoteSelectAll') },
+  { textInput: true, icon: '文', label: t('remoteTextInput') },
   { action: 'expand_notifications', icon: '🔔', label: t('remoteNotifications') },
   { action: 'expand_settings', icon: '⚙', label: t('remoteQuickSettings') },
   { action: 'collapse_panels', icon: '▾', label: t('remoteCollapsePanels') },
@@ -254,14 +262,79 @@ async function refresh() {
   } catch (_) { /* 静默 */ }
 }
 
+// 打开文本输入面板并检测 ADBKeyboard
+async function openTextPanel() {
+  if (!selected.value) return
+  textPanel.value = true
+  markActive()
+  inputBusy.value = true
+  try {
+    adbKeyboardReady.value = await invoke('check_adbkeyboard', { id: selected.value.id })
+  } catch (_) {
+    adbKeyboardReady.value = false
+  } finally {
+    inputBusy.value = false
+  }
+}
+
+// 安装并启用 ADBKeyboard，切到它作为输入法
+async function enableIme() {
+  if (!selected.value || inputBusy.value) return
+  inputBusy.value = true
+  try {
+    previousIme.value = await invoke('setup_adbkeyboard', { id: selected.value.id })
+    imeSessionId.value = selected.value.id
+    adbKeyboardReady.value = true
+    showStatus(t('imeReady'))
+  } catch (e) {
+    showStatus(translateError(e))
+  } finally {
+    inputBusy.value = false
+  }
+}
+
+// 发送文本到设备（ADBKeyboard 广播）
+async function sendInputText() {
+  const text = inputText.value
+  if (!text || !selected.value || inputBusy.value || !adbKeyboardReady.value) return
+  inputBusy.value = true
+  try {
+    await invoke('adb_input_text', { id: selected.value.id, text })
+    inputText.value = ''
+    showStatus(t('textSent'))
+  } catch (e) {
+    showStatus(translateError(e))
+  } finally {
+    inputBusy.value = false
+  }
+}
+
+// 恢复原输入法并关闭面板
+async function closeTextPanel() {
+  if (previousIme.value && imeSessionId.value) {
+    try {
+      await invoke('restore_ime', { id: imeSessionId.value, ime: previousIme.value })
+    } catch (_) { /* 忽略 */ }
+    previousIme.value = ''
+    imeSessionId.value = ''
+  }
+  textPanel.value = false
+}
+
 async function press(item) {
   if (cooldown.value || !selected.value) return
   cooldown.value = true
   try {
     if (item.stop) {
       await invoke('stop_cast', { id: selected.value.id })
+    } else if (item.textInput) {
+      cooldown.value = false
+      openTextPanel()
+      return
     } else if (item.code != null) {
       await invoke('send_key_event', { id: selected.value.id, code: item.code })
+    } else if (item.keys) {
+      await invoke('send_key_combination', { id: selected.value.id, keys: item.keys })
     } else if (item.action) {
       await invoke('send_device_action', { id: selected.value.id, action: item.action })
     } else if (item.shortcut) {
@@ -342,6 +415,10 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  // 退出时恢复原输入法，避免设备输入法被永久改成 ADBKeyboard
+  if (previousIme.value && imeSessionId.value) {
+    invoke('restore_ime', { id: imeSessionId.value, ime: previousIme.value }).catch(() => {})
+  }
   document.body.classList.remove('remote-window')
   clearInterval(timer)
   clearTimeout(saveTimer)
@@ -408,6 +485,31 @@ onUnmounted(() => {
           <span class="remote-icon">{{ item.icon }}</span>
           <span class="remote-label">{{ item.label }}</span>
         </button>
+      </div>
+      <div v-if="textPanel" class="remote-text-panel">
+        <div class="text-panel-head">
+          <span>{{ t('remoteTextInput') }}</span>
+          <button class="remote-x" data-no-drag :title="t('close')" @click="closeTextPanel">×</button>
+        </div>
+        <template v-if="!adbKeyboardReady">
+          <p class="text-panel-hint">{{ t('imeInstallHint') }}</p>
+          <button class="text-panel-action" data-no-drag :disabled="inputBusy" @click="enableIme">
+            {{ inputBusy ? '…' : t('imeInstallAction') }}
+          </button>
+        </template>
+        <template v-else>
+          <textarea
+            v-model="inputText"
+            data-no-drag
+            class="text-panel-input"
+            :placeholder="t('textInputPlaceholder')"
+            rows="3"
+            @keydown.ctrl.enter="sendInputText"
+          ></textarea>
+          <button class="text-panel-action" data-no-drag :disabled="inputBusy || !inputText" @click="sendInputText">
+            {{ inputBusy ? '…' : t('textSend') }}
+          </button>
+        </template>
       </div>
       <div class="remote-status">{{ status }}</div>
     </template>

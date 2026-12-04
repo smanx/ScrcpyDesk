@@ -140,6 +140,114 @@ pub fn send_keyevent(
     Ok(text.trim().to_string())
 }
 
+/// 发送组合键（如 Ctrl+A 全选）：input keycombination <key1> <key2>
+pub fn send_keycombination(
+    adb: &Path,
+    serial: &str,
+    keys: &[u32],
+    display_id: Option<u32>,
+) -> Result<String, String> {
+    let mut args: Vec<String> = vec!["-s".into(), serial.into(), "shell".into()];
+    if let Some(id) = display_id {
+        args.push("-d".into());
+        args.push(id.to_string());
+    }
+    args.push("keycombination".into());
+    for key in keys {
+        args.push(key.to_string());
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let text = run_command_with_timeout(adb, &refs, 5000)?;
+    let lower = text.to_lowercase();
+    if lower.contains("java.lang.")
+        || lower.contains("exception")
+        || lower.contains("error:")
+        || lower.contains("unknown command")
+    {
+        return Err(text.trim().to_string());
+    }
+    Ok(text.trim().to_string())
+}
+
+// ── ADBKeyboard：解决中文等 Unicode 字符无法用 keyevent 注入的问题 ──
+const ADB_IME: &str = "com.android.adbkeyboard/.AdbIME";
+
+/// 检测设备是否已安装 ADBKeyboard
+pub fn has_adbkeyboard(adb: &Path, serial: &str) -> bool {
+    let out = run_output(adb, &["-s", serial, "shell", "pm", "list", "packages", "com.android.adbkeyboard"]);
+    out.contains("com.android.adbkeyboard")
+}
+
+/// 安装内置的 ADBKeyboard APK
+pub fn install_adbkeyboard(adb: &Path, serial: &str, apk: &Path) -> Result<String, String> {
+    let apk_str = apk.to_string_lossy().to_string();
+    let out = run_command_with_timeout(adb, &["-s", serial, "install", "-r", &apk_str], 120000)?;
+    let lower = out.to_lowercase();
+    if lower.contains("failure") || (lower.contains("error") && !lower.contains("0")) {
+        return Err(out.trim().to_string());
+    }
+    Ok(out.trim().to_string())
+}
+
+/// 读取当前默认输入法
+pub fn current_ime(adb: &Path, serial: &str) -> String {
+    run_output(
+        adb,
+        &["-s", serial, "shell", "settings", "get", "secure", "default_input_method"],
+    )
+    .trim()
+    .to_string()
+}
+
+/// 启用并切换到 ADBKeyboard，返回切换前的输入法（供恢复用）
+pub fn enable_adbkeyboard(adb: &Path, serial: &str) -> Result<String, String> {
+    let previous = current_ime(adb, serial);
+    run_output(adb, &["-s", serial, "shell", "ime", "enable", ADB_IME]);
+    let out = run_output(adb, &["-s", serial, "shell", "ime", "set", ADB_IME]);
+    let lower = out.to_lowercase();
+    if lower.contains("error") || lower.contains("unknown") {
+        return Err(format!("切换输入法失败: {}", out.trim()));
+    }
+    Ok(previous)
+}
+
+/// 恢复原输入法
+pub fn restore_ime(adb: &Path, serial: &str, ime: &str) -> Result<(), String> {
+    if ime.is_empty() {
+        run_output(adb, &["-s", serial, "shell", "ime", "reset"]);
+    } else {
+        run_output(adb, &["-s", serial, "shell", "ime", "set", ime]);
+    }
+    Ok(())
+}
+
+/// 通过 ADBKeyboard 发送 Unicode 文本（base64 编码避免 shell 转义问题）
+pub fn adb_input_text(adb: &Path, serial: &str, text: &str) -> Result<String, String> {
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+    let out = run_command_with_timeout(
+        adb,
+        &["-s", serial, "shell", "am", "broadcast", "-a", "ADB_INPUT_B64", "--es", "msg", &encoded],
+        5000,
+    )?;
+    let lower = out.to_lowercase();
+    if lower.contains("error") {
+        return Err(out.trim().to_string());
+    }
+    Ok(out.trim().to_string())
+}
+
+/// 通过 ADBKeyboard 发送带修饰键的组合（如 Ctrl+A）。meta: 4096=META_CTRL_ON
+pub fn adb_input_meta(adb: &Path, serial: &str, meta: u32, keycode: u32) -> Result<String, String> {
+    let mcode = format!("{},{}", meta, keycode);
+    let out = run_command_with_timeout(
+        adb,
+        &["-s", serial, "shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT", "--es", "mcode", &mcode],
+        5000,
+    )?;
+    Ok(out.trim().to_string())
+}
+
 /// 通用 adb shell 命令（不带 -d，适用于 settings/cmd/am 等）
 pub fn shell_command(adb: &Path, serial: &str, command: &[&str]) -> Result<String, String> {
     let mut args: Vec<String> = vec!["-s".into(), serial.into(), "shell".into()];
@@ -304,20 +412,45 @@ pub fn enable_wifi(adb: &Path, serial: &str) -> Result<String, String> {
 }
 
 /// 关闭被控端屏幕（仅在应用层判定为最后一个会话时调用）
-pub fn lock_device(adb: &Path, serial: &str) -> Result<(), String> {
+/// 查询屏幕是否点亮（幂等判断的基础）
+pub fn is_screen_on(adb: &Path, serial: &str) -> bool {
     let power = run_output(adb, &["-s", serial, "shell", "dumpsys", "power"]);
-    if power.contains("mWakefulness=Awake") {
-        // Android 8+ 提供标准的 sleep 请求；不支持时退回电源键
-        let sleep = run_output(adb, &["-s", serial, "shell", "cmd", "power", "sleep"]);
-        let sleep_lower = sleep.to_lowercase();
-        if sleep_lower.contains("unknown command") || sleep_lower.contains("usage:") {
-            let output = run_output(adb, &["-s", serial, "shell", "input", "keyevent", "26"]);
-            if output.to_lowercase().contains("error") {
-                return Err(format!("关闭屏幕失败: {}", output.trim()));
+    power.contains("mWakefulness=Awake")
+}
+
+/// 点亮屏幕（幂等：已亮则什么都不做）
+pub fn set_screen_on(adb: &Path, serial: &str) -> Result<(), String> {
+    if !is_screen_on(adb, serial) {
+        // Android 15+ 直接控制 display power
+        let out = run_output(adb, &["-s", serial, "shell", "cmd", "display", "power-on", "0"]);
+        let lower = out.to_lowercase();
+        if lower.contains("unknown command") || lower.contains("usage:") || lower.contains("error") {
+            run_output(adb, &["-s", serial, "shell", "input", "keyevent", "26"]);
+        }
+    }
+    Ok(())
+}
+
+/// 熄灭屏幕（幂等：已灭则什么都不做）
+pub fn set_screen_off(adb: &Path, serial: &str) -> Result<(), String> {
+    if is_screen_on(adb, serial) {
+        // Android 15+ 直接控制 display power
+        let out = run_output(adb, &["-s", serial, "shell", "cmd", "display", "power-off", "0"]);
+        let lower = out.to_lowercase();
+        if lower.contains("unknown command") || lower.contains("usage:") || lower.contains("error") {
+            // 回退：cmd power sleep，再不行用电源键
+            let sleep = run_output(adb, &["-s", serial, "shell", "cmd", "power", "sleep"]);
+            let sleep_lower = sleep.to_lowercase();
+            if sleep_lower.contains("unknown command") || sleep_lower.contains("usage:") {
+                run_output(adb, &["-s", serial, "shell", "input", "keyevent", "26"]);
             }
         }
     }
     Ok(())
+}
+
+pub fn lock_device(adb: &Path, serial: &str) -> Result<(), String> {
+    set_screen_off(adb, serial)
 }
 
 /// 把 App 加入 deviceidle 白名单，避免 Android/厂商省电策略冻结虚拟屏上的应用
