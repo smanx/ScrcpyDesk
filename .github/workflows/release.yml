@@ -68,8 +68,19 @@ jobs:
         run: node scripts/fetch-binaries.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set app version from tag
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+            node -e "const fs=require('fs');const f='src-tauri/tauri.conf.json';const c=JSON.parse(fs.readFileSync(f));c.version='$VERSION';fs.writeFileSync(f,JSON.stringify(c,null,2))"
+            echo "App version set to $VERSION from tag"
+          else
+            echo "Manual run: using version from tauri.conf.json"
+          fi
       - name: Build
-        run: npx tauri build --verbose --target ${{ matrix.target }}
+        shell: bash
+        run: npx tauri build --verbose --target ${{ matrix.target }} --ignore-version-mismatches
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
