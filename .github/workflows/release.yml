@@ -96,13 +96,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: scrcpydesk-${{ matrix.os }}
+          # 只匹配产品安装包：Tauri 会把 linuxdeploy / linuxdeploy-plugin-appimage 等
+          # 构建工具放在同一 bundle 目录，用 **/*.AppImage 这种宽泛 glob 会误传它们
           path: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.exe
-            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.msi
-            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.dmg
-            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.deb
-            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.rpm
-            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.AppImage
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/ScrcpyDesk_*.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/ScrcpyDesk_*.msi
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/ScrcpyDesk_*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/ScrcpyDesk_*.deb
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/ScrcpyDesk_*.rpm
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/ScrcpyDesk_*.AppImage
 
   release:
     name: Publish release
@@ -137,9 +139,9 @@ jobs:
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true
           files: |
-            artifacts/**/*.exe
-            artifacts/**/*.msi
-            artifacts/**/*.dmg
-            artifacts/**/*.deb
-            artifacts/**/*.rpm
-            artifacts/**/*.AppImage
+            artifacts/**/ScrcpyDesk_*.exe
+            artifacts/**/ScrcpyDesk_*.msi
+            artifacts/**/ScrcpyDesk_*.dmg
+            artifacts/**/ScrcpyDesk_*.deb
+            artifacts/**/ScrcpyDesk_*.rpm
+            artifacts/**/ScrcpyDesk_*.AppImage
