@@ -318,6 +318,7 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
           </ul>
         </template>
         <p v-else>{{ t('installTransferHint', { name: appLabel(installDialog.app?.label), pkg: installDialog.app?.package, from: state.selectedSerial }) }}</p>
+        <div class="install-warning">{{ t('installConfirmHint') }}</div>
       </div>
 
       <div class="install-section">
@@ -348,6 +349,11 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
           <label><input type="checkbox" v-model="installFlags.grantPermissions" /> {{ t('flagGrant') }} (-g)</label>
           <label><input type="checkbox" v-model="installFlags.allowTest" /> {{ t('flagTest') }} (-t)</label>
         </div>
+      </div>
+
+      <div v-if="installDialog.busy && !installDialog.result" class="install-progress">
+        <span class="install-spinner"></span>
+        {{ t('installInProgress') }}
       </div>
 
       <div v-if="installDialog.result" class="install-result">

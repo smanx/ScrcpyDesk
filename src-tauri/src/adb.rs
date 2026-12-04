@@ -586,10 +586,26 @@ pub fn install_apks(
         args.push(path.to_string_lossy().to_string());
     }
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let output = run_command_with_timeout(adb, &refs, 180000)?;
+    // 超时设大（10分钟）：adb 异常（文件不存在/签名冲突/设备断开）都会自己返回错误并识别，
+    // 只有 ColorOS/MIUI 等待用户在手机上点确认时会挂起，需留足时间让用户操作。
+    let output = run_command_with_timeout(adb, &refs, 600000).map_err(|e| {
+        if e.contains("超时") {
+            "安装超时（10分钟）。部分手机（OPPO/ColorOS、小米/MIUI）会弹出安装确认框，请在手机上点击「继续安装」后重试。".to_string()
+        } else {
+            e
+        }
+    })?;
     let lower = output.to_lowercase();
-    if lower.contains("failure") || lower.contains("error:") {
+    // adb 的失败输出形如 "Failure [INSTALL_FAILED_xxx]" / "failed to stat ..." / "adb.exe: error:"
+    if lower.contains("failure")
+        || lower.contains("error:")
+        || lower.contains("failed to")
+        || lower.contains("not found")
+    {
         return Err(output.trim().to_string());
+    }
+    if !lower.contains("success") {
+        return Err(format!("安装未成功: {}", output.trim()));
     }
     Ok(output.trim().to_string())
 }
