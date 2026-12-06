@@ -1,11 +1,11 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import { t, translateError, appLabel } from '../i18n'
 import {
   state, filteredStarred, filteredOthers, loadApps, startCast,
   toggleStar, clearLayer, isAppCasting, appCastSessions, focusSession,
-  pickApkFiles, installFromLocal, exportAndInstall,
+  pickApkFiles, installFromLocal, exportAndInstall, exportAndInstallBatch,
   pickSaveDir, exportApkToLocal,
 } from '../store'
 import AppTile from './AppTile.vue'
@@ -14,16 +14,21 @@ const message = useMessage()
 const menu = reactive({ visible: false, x: 0, y: 0, app: null })
 const duplicate = reactive({ visible: false, app: null })
 
-// 安装对话框：mode = 'local'（本机 APK）| 'transfer'（从当前设备提取）
+// 安装对话框：mode = 'local'（本机 APK）| 'transfer'（从当前设备提取，支持多应用×多设备）
 const installDialog = reactive({
   visible: false,
   mode: 'local',
   paths: [],
-  app: null,
+  app: null,          // local 模式不用
+  apps: [],           // transfer 模式：选中的源应用列表 [{ label, package }]
   targets: [],
   busy: false,
-  result: null, // { ok, fail, details: [{ serial, success, message }] }
+  result: null, // { ok, fail, details: [{ serial, package?, success, message }] }
 })
+// 应用选择器（transfer 模式）：可搜索筛选
+const appPickerOpen = ref(false)
+const appPickerSearch = ref('')
+const appPickerLoading = ref(false)
 const installFlags = reactive({
   replaceExisting: true,
   allowDowngrade: false,
@@ -31,6 +36,19 @@ const installFlags = reactive({
   allowTest: false,
 })
 const onlineDevices = computed(() => state.devices.filter((d) => d.state === 'device'))
+// 安装结果按应用分组（多对多展示）
+const groupedResult = computed(() => {
+  const groups = new Map()
+  for (const item of installDialog.result?.details || []) {
+    const pkg = item.package || ''
+    if (!groups.has(pkg)) {
+      const app = installDialog.apps.find((a) => a.package === pkg)
+      groups.set(pkg, { package: pkg, name: app ? appLabel(app.label) : pkg, items: [] })
+    }
+    groups.get(pkg).items.push(item)
+  }
+  return [...groups.values()]
+})
 
 function openMenu(event, app) {
   menu.app = app
@@ -43,13 +61,23 @@ function closeMenu() {
   menu.visible = false
 }
 
-function launchApp(app) {
+// 正在启动的应用包名：用于卡片 loading 动画 + 防重复点击
+const launchingPackage = ref(null)
+
+async function launchApp(app) {
+  // 防抖：任意一个应用正在启动（含镜像投屏）时忽略后续点击
+  if (launchingPackage.value || state.starting) return
   if (isAppCasting(app)) {
     duplicate.app = app
     duplicate.visible = true
     return
   }
-  startCast({ mode: 'extended', app: app.package })
+  launchingPackage.value = app.package
+  try {
+    await startCast({ mode: 'extended', app: app.package })
+  } finally {
+    launchingPackage.value = null
+  }
 }
 
 async function openOriginal() {
@@ -97,22 +125,47 @@ async function openLocalInstall() {
   installDialog.mode = 'local'
   installDialog.paths = paths
   installDialog.app = null
+  installDialog.apps = []
   installDialog.targets = [state.selectedSerial]
   installDialog.result = null
   installDialog.visible = true
 }
 
-// 入口 2：右键菜单「安装到其他设备」——从当前设备提取
+// 入口 2：右键菜单「安装到其他设备」——从当前设备提取，默认选中该应用
 function openTransferInstall() {
   if (!menu.app) return
   installDialog.mode = 'transfer'
   installDialog.paths = []
-  installDialog.app = menu.app
+  installDialog.apps = [menu.app]
   // 目标设备默认不勾选，由用户自行选择
   installDialog.targets = []
   installDialog.result = null
   installDialog.visible = true
   closeMenu()
+}
+
+// 打开应用选择器：加载当前设备应用
+async function openAppPicker() {
+  appPickerOpen.value = true
+  appPickerSearch.value = ''
+  appPickerLoading.value = true
+  try {
+    await loadApps(true)
+  } finally {
+    appPickerLoading.value = false
+  }
+}
+const filteredInstallApps = computed(() => {
+  const q = appPickerSearch.value.trim().toLowerCase()
+  if (!q) return state.apps
+  return state.apps.filter((a) =>
+    (a.label || '').toLowerCase().includes(q) || (a.package || '').toLowerCase().includes(q),
+  )
+})
+function toggleInstallApp(app) {
+  const idx = installDialog.apps.findIndex((a) => a.package === app.package)
+  if (idx >= 0) installDialog.apps.splice(idx, 1)
+  else installDialog.apps.push(app)
 }
 
 function toggleTarget(serial) {
@@ -140,7 +193,9 @@ async function exportApk() {
 }
 
 async function confirmInstall() {
-  if (!installDialog.targets.length || installDialog.busy) return
+  if (installDialog.busy) return
+  if (!installDialog.targets.length) return
+  if (installDialog.mode === 'transfer' && !installDialog.apps.length) return
   installDialog.busy = true
   installDialog.result = null
   try {
@@ -162,9 +217,10 @@ async function confirmInstall() {
         }
       }
     } else {
-      const results = await exportAndInstall(
+      const packages = installDialog.apps.map((a) => a.package)
+      const results = await exportAndInstallBatch(
         state.selectedSerial,
-        installDialog.app.package,
+        packages,
         installDialog.targets,
         flags,
       )
@@ -174,14 +230,25 @@ async function confirmInstall() {
       loadApps(true)
     }
   } catch (e) {
-    installDialog.result = {
-      ok: 0,
-      fail: installDialog.targets.length,
-      details: installDialog.targets.map((serial) => ({
-        serial,
-        success: false,
-        message: translateError(e),
-      })),
+    const msg = translateError(e)
+    if (installDialog.mode === 'transfer') {
+      const details = []
+      for (const a of installDialog.apps) {
+        for (const serial of installDialog.targets) {
+          details.push({ serial, package: a.package, success: false, message: msg })
+        }
+      }
+      installDialog.result = { ok: 0, fail: details.length, details }
+    } else {
+      installDialog.result = {
+        ok: 0,
+        fail: installDialog.targets.length,
+        details: installDialog.targets.map((serial) => ({
+          serial,
+          success: false,
+          message: msg,
+        })),
+      }
     }
   } finally {
     installDialog.busy = false
@@ -232,6 +299,7 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
             :app="app"
             :starred="true"
             :cast-count="appCastSessions(app).length"
+            :launching="launchingPackage === app.package"
             @launch="launchApp"
             @context="openMenu"
           />
@@ -252,6 +320,7 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
             :app="app"
             :starred="false"
             :cast-count="appCastSessions(app).length"
+            :launching="launchingPackage === app.package"
             @launch="launchApp"
             @context="openMenu"
           />
@@ -307,7 +376,7 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
       v-model:show="installDialog.visible"
       preset="card"
       :title="installDialog.mode === 'local' ? t('installApk') : t('menuInstallToOther')"
-      style="width: 480px; max-width: 92vw"
+      style="width: 640px; max-width: 94vw"
       :mask-closable="!installDialog.busy"
     >
       <div class="install-info">
@@ -317,8 +386,23 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
             <li v-for="path in installDialog.paths" :key="path">{{ path }}</li>
           </ul>
         </template>
-        <p v-else>{{ t('installTransferHint', { name: appLabel(installDialog.app?.label), pkg: installDialog.app?.package, from: state.selectedSerial }) }}</p>
+        <p v-else>{{ t('installTransferMultiHint', { from: state.selectedSerial }) }}</p>
         <div class="install-warning">{{ t('installConfirmHint') }}</div>
+      </div>
+
+      <!-- transfer 模式：源应用多选 -->
+      <div v-if="installDialog.mode === 'transfer'" class="install-section">
+        <div class="install-section-title">
+          {{ t('installApps') }}
+          <span class="install-count">{{ installDialog.apps.length }}</span>
+          <n-button size="tiny" secondary @click="openAppPicker">{{ t('installChooseApps') }}</n-button>
+        </div>
+        <div class="install-app-chips">
+          <span v-for="a in installDialog.apps" :key="a.package" class="install-app-chip" @click="toggleInstallApp(a)">
+            {{ appLabel(a.label) }} ×
+          </span>
+          <span v-if="!installDialog.apps.length" class="install-note">{{ t('installNoAppsChosen') }}</span>
+        </div>
       </div>
 
       <div class="install-section">
@@ -358,9 +442,21 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
 
       <div v-if="installDialog.result" class="install-result">
         <div class="install-result-summary" :class="installDialog.result.fail ? 'has-fail' : 'all-ok'">
-          {{ t('installResultSummary', { ok: installDialog.result.ok, fail: installDialog.result.fail }) }}
+          {{ t('installResultSummary', { total: installDialog.result.ok + installDialog.result.fail, ok: installDialog.result.ok, fail: installDialog.result.fail }) }}
         </div>
-        <div class="install-result-list">
+        <!-- transfer（多对多）：按应用分组 -->
+        <div v-if="installDialog.mode === 'transfer'" class="install-result-groups">
+          <div v-for="group in groupedResult" :key="group.package" class="install-result-group">
+            <div class="install-result-group-title">{{ group.name }} · {{ group.package }}</div>
+            <div v-for="(item, i) in group.items" :key="i" class="install-result-row" :class="item.success ? 'row-ok' : 'row-fail'">
+              <span class="result-icon">{{ item.success ? '✓' : '✗' }}</span>
+              <span class="result-serial">{{ item.serial }}</span>
+              <span class="result-msg">{{ item.message }}</span>
+            </div>
+          </div>
+        </div>
+        <!-- local：平铺 -->
+        <div v-else class="install-result-list">
           <div
             v-for="(item, i) in installDialog.result.details"
             :key="i"
@@ -389,6 +485,33 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
           >
             {{ t('installConfirm') }}
           </n-button>
+        </div>
+      </template>
+    </n-modal>
+
+    <!-- 应用选择弹框：多对多分发时选择多个源应用 -->
+    <n-modal
+      v-model:show="appPickerOpen"
+      preset="card"
+      :title="t('installChooseApps')"
+      style="width: 480px; max-width: 92vw"
+    >
+      <div class="install-app-picker">
+        <n-input v-model:value="appPickerSearch" size="small" clearable :placeholder="t('installSearchApps')" />
+        <div v-if="appPickerLoading" class="install-note">{{ t('loading') }}</div>
+        <div v-else class="install-app-picker-list">
+          <label v-for="app in filteredInstallApps" :key="app.package" class="install-app-picker-item">
+            <input type="checkbox" :checked="installDialog.apps.some((a) => a.package === app.package)" @change="toggleInstallApp(app)" />
+            <span>{{ appLabel(app.label) }}</span>
+            <span class="install-app-picker-pkg">{{ app.package }}</span>
+          </label>
+          <div v-if="!filteredInstallApps.length" class="install-note">{{ t('noApps') }}</div>
+        </div>
+      </div>
+      <template #footer>
+        <div class="dialog-footer">
+          <div class="footer-spacer"></div>
+          <n-button type="primary" @click="appPickerOpen = false">{{ t('done') }}</n-button>
         </div>
       </template>
     </n-modal>

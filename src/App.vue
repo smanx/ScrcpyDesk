@@ -9,6 +9,7 @@ import { localeState, t, translateError } from './i18n'
 import { themeState } from './theme'
 import DeviceView from './components/DeviceView.vue'
 import AppView from './components/AppView.vue'
+import AiTaskView from './components/AiTaskView.vue'
 import ConfigDialog from './components/ConfigDialog.vue'
 
 const message = useMessage()
@@ -116,7 +117,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
     <n-layout class="shell">
       <n-layout-header class="header">
         <div class="brand">
-          <button v-if="state.view === 'apps'" class="back-button" @click="state.view = 'device'">←</button>
+          <button v-if="state.view !== 'device'" class="back-button" @click="state.view = 'device'">←</button>
           <div class="brand-mark">S</div>
           <span class="brand-name">ScrcpyDesk</span>
           <template v-if="state.view === 'apps' && currentDevice">
@@ -131,13 +132,17 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
           <button class="tool-button" :title="t('themeLabel')" @click="quickToggleTheme">
             {{ themeState.current === 'dark' ? '☀' : '☾' }}
           </button>
+          <button class="tool-button" :class="{ active: state.view === 'ai' }" @click="state.view = 'ai'">
+            🤖 {{ t('aiTasks') }}
+          </button>
           <button class="tool-button primary" @click="openSettings">{{ t('settings') }}</button>
         </div>
       </n-layout-header>
 
       <n-layout-content class="content" :class="{ 'has-sessions': state.sessions.length }" :native-scrollbar="false">
         <DeviceView v-if="state.view === 'device'" />
-        <AppView v-else />
+        <AppView v-else-if="state.view === 'apps'" />
+        <AiTaskView v-else />
         <div class="footer">{{ t('footer') }}</div>
       </n-layout-content>
     </n-layout>

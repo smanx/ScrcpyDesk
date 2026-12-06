@@ -2,23 +2,32 @@
 import AppIcon from './AppIcon.vue'
 import { appLabel, t } from '../i18n'
 
-defineProps({
+const props = defineProps({
   app: { type: Object, required: true },
   starred: { type: Boolean, default: false },
   castCount: { type: Number, default: 0 },
+  // 正在启动该应用：显示动画并阻止重复点击
+  launching: { type: Boolean, default: false },
 })
 const emit = defineEmits(['launch', 'context'])
+
+function onClick() {
+  if (props.launching) return
+  emit('launch', props.app)
+}
 </script>
 
 <template>
   <div
     class="app-tile"
+    :class="{ launching }"
     :title="`${appLabel(app.label)} · ${app.package} · ${t('tileHint')}`"
-    @click="emit('launch', app)"
+    @click="onClick"
     @contextmenu.prevent="emit('context', $event, app)"
   >
     <div class="tile-icon-wrap">
       <AppIcon :label="appLabel(app.label)" :package-name="app.package" />
+      <span v-if="launching" class="tile-spinner" aria-hidden="true"></span>
       <span v-if="starred" class="star-badge">★</span>
       <span
         v-if="castCount > 0"
@@ -32,8 +41,30 @@ const emit = defineEmits(['launch', 'context'])
 </template>
 
 <style scoped>
+/* 点击反馈：按压下沉 + 扩散波纹 */
+.app-tile { position: relative; overflow: hidden; }
+.app-tile::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+  background: radial-gradient(circle at center, var(--accent-soft) 0%, transparent 72%);
+  opacity: 0; transform: scale(.55); pointer-events: none;
+  transition: opacity .3s ease, transform .4s ease;
+}
+.app-tile:active { transform: scale(.94); }
+.app-tile:active::after { opacity: .75; transform: scale(1.15); }
+
+/* 启动中：图标外圈旋转 + 卡片高亮，且不再接受点击 */
+.app-tile.launching { pointer-events: none; cursor: wait; background: var(--surface); border-color: var(--border); }
+.app-tile.launching::after { opacity: .5; transform: scale(1); }
+.app-tile.launching :deep(.app-icon) { opacity: .45; transform: scale(.92); }
+.tile-spinner {
+  position: absolute; inset: -7px; border-radius: 50%;
+  border: 2px solid var(--accent-soft); border-top-color: var(--accent);
+  animation: tile-spin .7s linear infinite;
+}
+@keyframes tile-spin { to { transform: rotate(360deg); } }
+
 .tile-icon-wrap { position: relative; }
-:deep(.app-icon) { transition: transform .18s; }
+:deep(.app-icon) { transition: transform .18s, opacity .18s; }
 .app-tile:hover :deep(.app-icon) { transform: scale(1.05); }
 .casting-badge {
   position: absolute; bottom: -4px; right: -4px;

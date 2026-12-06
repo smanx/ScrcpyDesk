@@ -117,6 +117,7 @@ html { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; 
 }
 .tool-button:hover { background: var(--hover); color: var(--accent); border-color: var(--border); }
 .tool-button.primary { background: var(--grad-soft); color: var(--accent); }
+.tool-button.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .tool-avatar {
   width: 28px; height: 28px; border-radius: 9px; background: var(--grad);
   color: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700;
@@ -527,3 +528,193 @@ body:has(.remote-root),
   border: 1.5px solid rgba(255, 255, 255, .95);
   background: transparent;
 }
+
+
+/* ── AI 任务 ── */
+.ai-page { display: flex; flex-direction: column; gap: 16px; }
+/* .toolbar-card 原本是单行 flex，任务编辑器需要块级纵向排布 */
+.ai-editor { display: block; padding: 14px 16px; margin-bottom: 0; overflow: visible; }
+.ai-block-head { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
+.ai-block-head .section-title { white-space: nowrap; flex: none; }
+.ai-form-row { display: grid; gap: 12px; align-items: end; margin-top: 10px; }
+.ai-row-main { grid-template-columns: minmax(150px, 1fr) minmax(170px, 1fr); }
+.ai-row-content { grid-template-columns: minmax(200px, 1fr) minmax(260px, 2fr); }
+.ai-form-schedule { grid-template-columns: 120px 140px 140px 1fr; }
+.ai-field { min-width: 0; }
+.ai-field > label { display: block; font-size: 11px; color: var(--faint); margin-bottom: 5px; }
+.ai-field-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.ai-field-schedule-switch { display: flex; flex-direction: column; gap: 7px; }
+.ai-retry-note {
+  margin-top: 10px; padding: 8px 10px; border-radius: 8px; font-size: 11px; line-height: 1.6;
+  background: var(--accent-soft); border: 1px solid var(--border); color: var(--text);
+}
+.ai-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.ai-presets button {
+  border: 1px solid var(--border); background: var(--surface-soft); color: var(--muted);
+  border-radius: 7px; padding: 5px 8px; font-size: 10px; cursor: pointer; font-family: inherit;
+  transition: background .18s, color .18s;
+}
+.ai-presets button:hover { background: var(--hover); color: var(--accent); }
+.ai-hint { font-size: 11px; color: var(--faint); margin: 8px 0 0; }
+
+.ai-panel {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 14px 16px;
+  min-height: 260px;
+}
+.ai-step-list, .ai-log-list { max-height: 320px; overflow-y: auto; padding-right: 4px; }
+.ai-step { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border-soft); }
+.ai-step:last-child { border-bottom: none; }
+.ai-step-index {
+  flex: none; width: 22px; height: 22px; border-radius: 50%; display: flex;
+  align-items: center; justify-content: center; font-size: 10px; font-weight: 700;
+  background: var(--border); color: var(--muted);
+}
+.ai-step.success .ai-step-index { background: rgba(34,197,94,.16); color: var(--success); }
+.ai-step.fail .ai-step-index { background: rgba(239,68,68,.16); color: var(--danger); }
+.ai-step-main { min-width: 0; flex: 1; }
+.ai-step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; }
+.ai-step-head strong { font-size: 12px; color: var(--text-strong); }
+.ai-step-target { color: var(--accent); }
+.ai-step-status { font-weight: 700; }
+.ai-step.success .ai-step-status { color: var(--success); }
+.ai-step.fail .ai-step-status { color: var(--danger); }
+.ai-step-time { color: var(--faint); margin-left: auto; }
+.ai-step-detail { font-size: 11px; color: var(--muted); margin-top: 4px; line-height: 1.5; word-break: break-all; }
+.ai-session-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.ai-session-card {
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft);
+  padding: 10px; display: flex; flex-direction: column; gap: 8px;
+}
+.ai-session-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; }
+.ai-session-head strong { color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-session-mode { color: var(--faint); flex: none; }
+.ai-shot {
+  width: 100%; aspect-ratio: 9 / 16; max-height: 230px; border-radius: 9px; overflow: hidden;
+  background: var(--note); display: flex; align-items: center; justify-content: center;
+}
+.ai-shot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ai-shot-empty { font-size: 10px; color: var(--faint); text-align: center; padding: 8px; }
+.ai-metrics { display: flex; gap: 8px; flex-wrap: wrap; font-size: 10px; color: var(--muted); }
+.ai-session-actions { display: flex; gap: 6px; }
+.ai-session-actions .n-button { flex: 1; }
+.ai-log {
+  display: flex; gap: 8px; padding: 6px 0; font-size: 11px; line-height: 1.5;
+  border-bottom: 1px solid var(--border-soft); word-break: break-all;
+}
+.ai-log:last-child { border-bottom: none; }
+.ai-log-time { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
+.ai-log-level { flex: none; font-weight: 700; text-transform: uppercase; }
+.ai-log.info .ai-log-level { color: var(--accent); }
+.ai-log.warn .ai-log-level { color: var(--warn); }
+.ai-log.error .ai-log-level { color: var(--danger); }
+.ai-log-msg { color: var(--text); min-width: 0; }
+
+.ai-tasklist, .ai-history {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 14px 16px;
+}
+.ai-task-table { border: 1px solid var(--border-soft); border-radius: 10px; overflow: hidden; }
+.ai-task-thead, .ai-task-row {
+  display: grid; gap: 10px; align-items: center; padding: 9px 12px;
+  grid-template-columns: minmax(80px, 1fr) minmax(90px, 1fr) minmax(100px, 1.2fr) minmax(140px, 2fr) 70px auto;
+  font-size: 11px;
+}
+.ai-task-thead { background: var(--surface-soft); color: var(--faint); font-weight: 700; }
+.ai-task-row { border-top: 1px solid var(--border-soft); transition: background .18s; }
+.ai-task-row:hover { background: var(--hover); }
+.ai-task-row.editing { background: var(--accent-soft); }
+.ai-task-name { font-weight: 700; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-task-device, .ai-task-targets, .ai-task-instruction, .ai-task-schedule {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted);
+}
+.ai-task-targets { color: var(--accent); }
+.ai-task-actions { display: flex; gap: 6px; justify-content: flex-end; }
+
+.ai-record-list { max-height: 360px; overflow-y: auto; padding-right: 4px; }
+.ai-record { border-bottom: 1px solid var(--border-soft); }
+.ai-record:last-child { border-bottom: none; }
+.ai-record-row {
+  display: flex; align-items: center; gap: 10px; padding: 9px 4px; cursor: pointer; font-size: 11px;
+  transition: background .18s;
+}
+.ai-record-row:hover { background: var(--hover); }
+.ai-record-time { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
+.ai-record-status { flex: none; font-weight: 700; }
+.ai-record-status.success { color: var(--success); }
+.ai-record-status.failed { color: var(--danger); }
+.ai-record-status.cancelled { color: var(--warn); }
+.ai-record-status.running { color: var(--accent); }
+.ai-record-task { flex: none; color: var(--accent); min-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-record-instruction { flex: 1; min-width: 0; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-record-duration { flex: none; color: var(--faint); }
+.ai-record-detail { padding: 4px 4px 14px 18px; font-size: 11px; line-height: 1.7; }
+.ai-summary, .ai-previous {
+  padding: 7px 9px; border-radius: 8px; background: var(--note); margin-bottom: 8px; color: var(--text);
+}
+.ai-previous { background: var(--accent-soft); }
+.ai-record-steps { margin: 8px 0; }
+.ai-record-step { padding: 2px 0; color: var(--muted); }
+.ai-record-step.fail { color: var(--danger); }
+.ai-record-actions { margin-top: 10px; }
+/* ── AI 内嵌实时画面 ── */
+.ai-live-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.ai-session-tabs { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.ai-session-tab {
+  border: 1px solid var(--border); background: var(--surface-soft); color: var(--muted);
+  border-radius: 8px; padding: 5px 12px; font-size: 11px; cursor: pointer; font-family: inherit;
+  transition: background .18s, color .18s, border-color .18s;
+}
+.ai-session-tab:hover { background: var(--hover); color: var(--accent); }
+.ai-session-tab.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 700; }
+.ai-live-screen {
+  width: 100%; max-width: 480px; aspect-ratio: 9 / 16; max-height: 70vh;
+  border-radius: 12px; overflow: hidden; background: var(--note);
+  border: 1px solid var(--border); display: flex; align-items: center; justify-content: center;
+}
+.ai-live-screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ai-live-metrics { justify-content: center; }
+/* ── AI 目标投屏参数 ── */
+.ai-cast-params { margin-top: 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface-soft); padding: 4px 12px; }
+.ai-cast-target { margin: 10px 0; padding: 10px; border: 1px solid var(--border-soft); border-radius: 9px; background: var(--surface); }
+.ai-cast-target-title { font-size: 11px; font-weight: 700; color: var(--accent); margin-bottom: 9px; }
+.ai-cast-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.ai-cast-field { min-width: 0; }
+.ai-cast-field label { display: block; font-size: 10px; color: var(--faint); margin-bottom: 4px; }
+/* ── AI 任务总结编辑 ── */
+.ai-summary-editor { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface-soft); }
+.ai-summary-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.ai-summary-head label { font-size: 11px; font-weight: 700; color: var(--text-strong); }
+.ai-summary-lock { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); }
+.ai-summary-hint { margin-top: 6px; font-size: 10px; color: var(--faint); line-height: 1.6; }
+/* ── AI 目标/应用选择 ── */
+.ai-target-picker { display: flex; gap: 8px; flex-wrap: wrap; }
+.ai-app-picker-list { margin-top: 10px; max-height: 360px; overflow-y: auto; }
+.ai-app-picker-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  width: 100%; text-align: left; padding: 8px 10px; margin-bottom: 4px;
+  border: 1px solid var(--border-soft); border-radius: 8px; background: var(--surface-soft);
+  cursor: pointer; font-family: inherit; color: var(--text); transition: background .18s;
+}
+.ai-app-picker-item:hover { background: var(--hover); }
+.ai-app-picker-item.active { border-color: var(--accent); background: var(--accent-soft); }
+.ai-app-picker-name { font-size: 12px; font-weight: 600; color: var(--text-strong); }
+.ai-app-picker-pkg { font-size: 10px; color: var(--faint); }
+.ai-app-picker-loading { margin-top: 10px; font-size: 11px; color: var(--faint); }
+/* ── 应用分发（多对多） ── */
+.install-count { font-size: 11px; color: var(--faint); margin-left: 4px; }
+.install-app-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 24px; }
+.install-app-chip {
+  padding: 4px 8px; border-radius: 7px; background: var(--accent-soft);
+  color: var(--accent); font-size: 11px; cursor: pointer; border: 1px solid var(--border);
+}
+.install-app-chip:hover { background: var(--hover); }
+.install-app-picker-list { margin-top: 10px; max-height: 340px; overflow-y: auto; }
+.install-app-picker-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 8px;
+  border-radius: 7px; cursor: pointer; font-size: 12px; color: var(--text);
+}
+.install-app-picker-item:hover { background: var(--hover); }
+.install-app-picker-pkg { margin-left: auto; font-size: 10px; color: var(--faint); }
+.install-result-groups { display: flex; flex-direction: column; gap: 10px; }
+.install-result-group-title { font-size: 11px; font-weight: 700; color: var(--accent); padding: 4px 0; border-bottom: 1px solid var(--border-soft); }

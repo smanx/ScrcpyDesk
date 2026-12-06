@@ -1,5 +1,6 @@
 import { computed, reactive } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { setLanguagePreference, t, toggleLanguage, translateError, appLabel } from './i18n'
 import { setThemePreference, toggleTheme } from './theme'
 
@@ -30,6 +31,15 @@ export const state = reactive({
   sessions: [],
   configDialog: null,
   errorDialog: null,
+  // AI 任务
+  aiConfig: null,
+  aiStatus: { running: false, id: null, instruction: '', step_index: 0, cancel_requested: false },
+  aiLogs: [],
+  aiSteps: [],
+  aiRecords: [],
+  aiScreenshots: {},
+  aiBusy: false,
+  aiFps: null,
 })
 
 export const allDevices = computed(() => {
@@ -211,6 +221,12 @@ export async function selectDevice(serial) {
 /** 手动点击刷新：强制拉取并显示 loading */
 export async function loadApps(force = false) {
   await revalidateApps(state.selectedSerial, true, true)
+}
+
+/** 为指定设备加载应用列表（不依赖当前选中设备），供任务编辑器的应用选择器使用 */
+export async function loadAppsForDevice(serial, force = false) {
+  if (!serial) return
+  await revalidateApps(serial, true, force)
 }
 
 export function appCastSessions(app) {
@@ -404,7 +420,9 @@ export async function stopCast(id) {
 
 export async function syncController() {
   try {
-    if (state.sessions.length) await invoke('show_controller')
+    // headless（AI 任务）会话画面走页面内嵌流，不显示悬浮遥控器
+    const visible = state.sessions.some((s) => !s.headless)
+    if (visible) await invoke('show_controller')
     else await invoke('auto_hide_controller')
   } catch (_) { /* 静默 */ }
 }
@@ -589,6 +607,16 @@ export async function exportAndInstall(sourceSerial, packageName, targetSerials,
   })
 }
 
+// 批量分发：多个应用 × 多台设备（多对多）
+export async function exportAndInstallBatch(sourceSerial, packages, targetSerials, flags) {
+  return await invoke('export_and_install_batch', {
+    sourceSerial,
+    packages,
+    targetSerials,
+    flags,
+  })
+}
+
 // 选择本地保存目录
 export async function pickSaveDir() {
   const { open } = await import('@tauri-apps/plugin-dialog')
@@ -603,4 +631,105 @@ export async function exportApkToLocal(serial, packageName, targetDir) {
     package: packageName,
     targetDir,
   })
+}
+
+// ── AI 任务 ──
+
+export async function loadAiConfig() {
+  const cfg = await invoke('get_ai_config')
+  state.aiConfig = cfg
+  state.aiRecords = cfg.records || []
+  return cfg
+}
+
+export async function saveAiConfig(cfg) {
+  await invoke('save_ai_config', { cfg })
+  state.aiConfig = cfg
+  state.aiRecords = cfg.records || []
+}
+
+export async function saveAiTasks(tasks) {
+  const cfg = await invoke('save_ai_tasks', { tasks })
+  state.aiConfig = cfg
+  state.aiRecords = cfg.records || []
+  return cfg
+}
+
+export async function refreshAiRecords() {
+  const cfg = await invoke('get_ai_config')
+  state.aiConfig = cfg
+  state.aiRecords = cfg.records || []
+  return state.aiRecords
+}
+
+export async function clearAiRecords() {
+  await invoke('clear_ai_task_records')
+  state.aiRecords = []
+}
+
+export async function startAiTask({ instruction, device, targets, taskId = null }) {
+  const record = await invoke('run_ai_task', { instruction, device, targets, taskId })
+  await refreshAiRecords()
+  return record
+}
+
+export async function cancelAiTask() {
+  await invoke('cancel_ai_task')
+}
+
+export async function captureAiScreenshot(id) {
+  const dataUrl = await invoke('capture_ai_screenshot', { id })
+  return dataUrl
+}
+
+export async function getStreamUrl() {
+  try {
+    return await invoke('get_stream_url')
+  } catch (_) {
+    return ''
+  }
+}
+
+let aiListenersReady = false
+export async function setupAiListeners() {
+  if (aiListenersReady) return
+  aiListenersReady = true
+  await listen('ai-task-started', (event) => {
+    state.aiLogs = []
+    state.aiSteps = []
+    state.aiScreenshots = {}
+    state.aiBusy = true
+    state.aiStatus = { running: true, id: event.payload?.id || null, instruction: event.payload?.instruction || '', step_index: 0, cancel_requested: false }
+  })
+  await listen('ai-task-log', (event) => {
+    state.aiLogs.push(event.payload)
+    if (state.aiLogs.length > 800) state.aiLogs.shift()
+  })
+  await listen('ai-task-step', (event) => {
+    state.aiSteps.push(event.payload)
+    if (state.aiSteps.length > 500) state.aiSteps.shift()
+  })
+  await listen('ai-task-screenshot', (event) => {
+    const p = event.payload
+    if (p?.target) state.aiScreenshots[p.target] = p.image
+  })
+  await listen('scrcpy-fps', (event) => {
+    state.aiFps = event.payload?.fps ?? null
+  })
+  await listen('ai-task-done', (event) => {
+    state.aiBusy = false
+    state.aiStatus = { ...state.aiStatus, running: false, cancel_requested: false }
+    const record = event.payload
+    const idx = state.aiRecords.findIndex((r) => r.id === record.id)
+    if (idx >= 0) state.aiRecords.splice(idx, 1, record)
+    else state.aiRecords.unshift(record)
+    // 后端在任务结束时把 AI 总结回写到了 task.summary，
+    // 必须重新拉取配置，否则编辑弹框用的是缓存的旧任务（总结为空），一保存又把总结清掉。
+    refreshAiRecords().catch(() => {})
+  })
+}
+
+export async function refreshAiStatus() {
+  state.aiStatus = await invoke('get_ai_task_status')
+  state.aiBusy = !!state.aiStatus.running
 }

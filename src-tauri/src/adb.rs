@@ -265,6 +265,90 @@ pub fn shell_command(adb: &Path, serial: &str, command: &[&str]) -> Result<Strin
     Ok(text.trim().to_string())
 }
 
+/// 在指定显示屏上点击（display_id 来自 scrcpy 扩展投屏会话）
+pub fn input_tap(
+    adb: &Path,
+    serial: &str,
+    display_id: Option<u32>,
+    x: i32,
+    y: i32,
+) -> Result<String, String> {
+    let d = display_id.map(|v| v.to_string());
+    let mut cmd: Vec<&str> = vec!["input"];
+    if let Some(ref id) = d {
+        cmd.push("-d");
+        cmd.push(id);
+    }
+    let xs = x.to_string();
+    let ys = y.to_string();
+    cmd.extend_from_slice(&["tap", &xs, &ys]);
+    shell_command(adb, serial, &cmd)
+}
+
+/// 在指定显示屏上滑动
+pub fn input_swipe(
+    adb: &Path,
+    serial: &str,
+    display_id: Option<u32>,
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+    duration_ms: u64,
+) -> Result<String, String> {
+    let d = display_id.map(|v| v.to_string());
+    let dur = duration_ms.to_string();
+    let mut cmd: Vec<&str> = vec!["input"];
+    if let Some(ref id) = d {
+        cmd.push("-d");
+        cmd.push(id);
+    }
+    let x1s = x1.to_string();
+    let y1s = y1.to_string();
+    let x2s = x2.to_string();
+    let y2s = y2.to_string();
+    cmd.extend_from_slice(&["swipe", &x1s, &y1s, &x2s, &y2s, &dur]);
+    shell_command(adb, serial, &cmd)
+}
+
+/// 截取指定显示屏画面，返回 PNG 字节（base64 由上层处理）
+pub fn screencap(adb: &Path, serial: &str, display_id: Option<u32>) -> Result<Vec<u8>, String> {
+    let d = display_id.map(|v| v.to_string());
+    let mut args: Vec<String> = vec!["-s".into(), serial.into(), "exec-out".into(), "screencap".into(), "-p".into()];
+    if let Some(ref id) = d {
+        args.push("-d".into());
+        args.push(id.clone());
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_command_bytes(adb, &refs, 10000)
+}
+
+fn run_command_bytes(binary: &Path, args: &[&str], timeout_ms: u64) -> Result<Vec<u8>, String> {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let binary = binary.to_path_buf();
+    let arguments: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+    let (sender, receiver) = mpsc::channel();
+    let b = binary.clone();
+    std::thread::spawn(move || {
+        let mut cmd = Command::new(&b);
+        cmd.args(&arguments);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let result = cmd.output().map(|o| {
+            let mut all = o.stdout;
+            all.extend_from_slice(&o.stderr);
+            all
+        });
+        let _ = sender.send(result);
+    });
+    match receiver.recv_timeout(Duration::from_millis(timeout_ms)) {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err(format!("命令超时（{}ms）", timeout_ms)),
+    }
+}
+
 /// scrcpy 快捷键对应的设备动作
 pub fn send_device_action(
     adb: &Path,
@@ -416,6 +500,18 @@ pub fn enable_wifi(adb: &Path, serial: &str) -> Result<String, String> {
 pub fn is_screen_on(adb: &Path, serial: &str) -> bool {
     let power = run_output(adb, &["-s", serial, "shell", "dumpsys", "power"]);
     power.contains("mWakefulness=Awake")
+}
+
+/// 点亮屏幕（基于 display 背光状态判断，兼容「mWakefulness=Awake 但 Display State=OFF」）
+/// 用于投屏流：息屏时 screencap 只能抓到全黑帧，必须点亮背光才能取到画面。
+pub fn wake_display(adb: &Path, serial: &str) -> Result<(), String> {
+    let out = run_output(adb, &["-s", serial, "shell", "dumpsys", "display"]);
+    // 内置屏 mState=OFF 表示背光关闭；只要有任一 ON 且不是 OFF 就不动
+    let off = out.contains("mState=OFF") || out.contains("Display State=OFF");
+    if off {
+        let _ = run_output(adb, &["-s", serial, "shell", "input", "keyevent", "26"]);
+    }
+    Ok(())
 }
 
 /// 点亮屏幕（幂等：已亮则什么都不做）

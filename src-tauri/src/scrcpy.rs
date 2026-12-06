@@ -68,6 +68,12 @@ pub struct CastRequest {
     pub serial: String,
     pub mode: String,
     pub app: Option<String>,
+    /// AI 任务使用：不弹 scrcpy 窗口，画面由应用内 MJPEG 流服务呈现
+    #[serde(default)]
+    pub headless: bool,
+    /// AI 任务目标级的投屏参数覆盖（声音/息屏/分辨率/码率/清晰度等）
+    #[serde(default)]
+    pub config_override: Option<crate::config::ConfigPatch>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -87,6 +93,9 @@ pub struct SessionInfo {
     pub display_id: Option<u32>,
     /// 投屏画面分辨率，如 "1080x2400"，用于悬浮窗信息显示
     pub resolution: Option<String>,
+    /// AI 任务的无窗口投屏：不显示悬浮遥控器，画面由应用内流服务呈现
+    #[serde(default)]
+    pub headless: bool,
 }
 
 /// 结构化启动错误：前端据此显示可读弹窗，而不是大段日志
@@ -184,6 +193,11 @@ fn audio_codec_args(codec: Option<&str>) -> Vec<String> {
 
 fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_codec: Option<&str>) -> Vec<String> {
     let mut args = vec!["-s".to_string(), req.serial.clone()];
+
+    // AI 任务的无窗口模式：scrcpy 只负责虚拟屏与输入，画面交给应用内流服务
+    if req.headless {
+        args.push("--no-window".into());
+    }
 
     // 默认开启 FPS 计数，悬浮窗标题栏的 4 项实时指标默认可见
     args.push("--print-fps".into());
@@ -405,6 +419,7 @@ impl SessionManager {
             started_at: id,
             display_id,
             resolution,
+            headless: req.headless,
         };
 
         if let Ok(mut map) = self.sessions.lock() {

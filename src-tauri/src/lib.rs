@@ -1,13 +1,16 @@
 mod adb;
+mod ai;
 mod apps;
 mod config;
 mod scrcpy;
+mod stream;
 mod window_focus;
 
 use adb::{BinaryInfo, Device, InstallFlags};
 use apps::AppEntry;
 use config::{AppConfigStore, ConfigPatch, ConfigValues, DeviceRecord, EffectiveConfig};
 use scrcpy::{CastFailure, CastRequest, SessionInfo, SessionManager};
+use base64::Engine;
 use serde::Serialize;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -15,9 +18,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Listener, Manager, State};
 
-struct AppState {
-    config: Arc<Mutex<AppConfigStore>>,
-    sessions: Arc<SessionManager>,
+pub(crate) struct AppState {
+    pub(crate) config: Arc<Mutex<AppConfigStore>>,
+    pub(crate) sessions: Arc<SessionManager>,
+    pub(crate) ai_status: Arc<Mutex<ai::AiTaskStatus>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -31,11 +35,14 @@ struct DeviceInfo {
 #[serde(rename_all = "camelCase")]
 struct InstallOutcome {
     serial: String,
+    /// 批量分发时标识是哪个应用（本机 APK 安装为 None）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    package: Option<String>,
     success: bool,
     message: String,
 }
 
-fn debug_log(app: &AppHandle, message: &str) {
+pub(crate) fn debug_log(app: &AppHandle, message: &str) {
     use std::io::Write;
     let dir = config::data_dir(app).join("logs");
     let _ = std::fs::create_dir_all(&dir);
@@ -224,6 +231,10 @@ async fn list_devices(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<
 
 #[tauri::command]
 fn log_cast_event(app: AppHandle, message: String) {
+    log_cast_event_inner(app, message)
+}
+
+pub(crate) fn log_cast_event_inner(app: AppHandle, message: String) {
     let dir = config::data_dir(&app).join("logs");
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(mut file) = OpenOptions::new()
@@ -281,9 +292,13 @@ async fn force_stop_app(
     .await?
 }
 
+pub(crate) fn focus_session_inner(pid: u32) -> Result<bool, String> {
+    Ok(window_focus::focus_pid(pid))
+}
+
 #[tauri::command]
 fn focus_session(pid: u32) -> bool {
-    window_focus::focus_pid(pid)
+    focus_session_inner(pid).unwrap_or(false)
 }
 
 #[tauri::command]
@@ -543,16 +558,14 @@ async fn list_apps(app: AppHandle, serial: String, state: State<'_, AppState>) -
     .await?
 }
 
-#[tauri::command]
-async fn start_cast(
+pub(crate) async fn start_cast_inner(
     app: AppHandle,
     req: CastRequest,
-    state: State<'_, AppState>,
+    config: Arc<Mutex<AppConfigStore>>,
+    sessions: Arc<SessionManager>,
 ) -> Result<SessionInfo, String> {
-    let config = state.config.clone();
-    let sessions = state.sessions.clone();
     blocking(move || {
-        let (effective, scrcpy, info, adb_bin) = {
+        let (mut effective, scrcpy, info, adb_bin) = {
             let cfg = config.lock().unwrap();
             let effective = config::resolve(&cfg, &req.serial, req.app.as_deref());
             let scrcpy = adb::resolve(&app, "scrcpy", &cfg.scrcpy_path);
@@ -560,6 +573,11 @@ async fn start_cast(
             let adb_bin = adb::resolve(&app, "adb", &cfg.adb_path);
             (effective, scrcpy, info, adb_bin)
         };
+        // AI 任务目标级参数覆盖（优先级高于设备/应用配置）
+        if let Some(ref patch) = req.config_override {
+            let mut sources = std::collections::HashMap::new();
+            patch.apply(&mut effective.values, "task", &mut sources);
+        }
         let values = &effective.values;
 
         if scrcpy.as_os_str().is_empty() {
@@ -599,6 +617,15 @@ async fn start_cast(
         Ok(session)
     })
     .await?
+}
+
+#[tauri::command]
+async fn start_cast(
+    app: AppHandle,
+    req: CastRequest,
+    state: State<'_, AppState>,
+) -> Result<SessionInfo, String> {
+    start_cast_inner(app, req, state.config.clone(), state.sessions.clone()).await
 }
 
 #[tauri::command]
@@ -988,14 +1015,104 @@ async fn export_and_install(
             match adb::install_apks(&adb_path, target, &locals, &flags) {
                 Ok(message) => results.push(InstallOutcome {
                     serial: target.clone(),
+                    package: None,
                     success: true,
                     message,
                 }),
                 Err(message) => results.push(InstallOutcome {
                     serial: target.clone(),
+                    package: None,
                     success: false,
                     message,
                 }),
+            }
+        }
+        Ok(results)
+    })
+    .await?
+}
+
+/// 批量分发：从源设备提取多个应用，分别安装到多台目标设备（多对多）
+#[tauri::command]
+async fn export_and_install_batch(
+    app: AppHandle,
+    source_serial: String,
+    packages: Vec<String>,
+    target_serials: Vec<String>,
+    flags: InstallFlags,
+    state: State<'_, AppState>,
+) -> Result<Vec<InstallOutcome>, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let adb_path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if adb_path.as_os_str().is_empty() {
+            return Err("未找到 adb。".into());
+        }
+
+        let mut results = Vec::new();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+
+        for (pi, package) in packages.iter().enumerate() {
+            // 1) 提取该应用到独立临时目录
+            let remotes = match adb::apk_paths(&adb_path, &source_serial, package) {
+                Ok(v) => v,
+                Err(message) => {
+                    // 提取失败：为每个目标记一条失败，保证结果完整
+                    for target in &target_serials {
+                        results.push(InstallOutcome {
+                            serial: target.clone(),
+                            package: Some(package.clone()),
+                            success: false,
+                            message: message.clone(),
+                        });
+                    }
+                    continue;
+                }
+            };
+            let safe_package: String = package
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
+                .collect();
+            let temp_dir = config::data_dir(&app)
+                .join("apk-cache")
+                .join(format!("{}_{}_{}", stamp, pi, safe_package));
+            let locals = match adb::pull_apks(&adb_path, &source_serial, &remotes, &temp_dir, None) {
+                Ok(v) => v,
+                Err(message) => {
+                    for target in &target_serials {
+                        results.push(InstallOutcome {
+                            serial: target.clone(),
+                            package: Some(package.clone()),
+                            success: false,
+                            message: message.clone(),
+                        });
+                    }
+                    continue;
+                }
+            };
+
+            // 2) 逐台安装（单台失败不影响其他台）
+            for target in &target_serials {
+                match adb::install_apks(&adb_path, target, &locals, &flags) {
+                    Ok(message) => results.push(InstallOutcome {
+                        serial: target.clone(),
+                        package: Some(package.clone()),
+                        success: true,
+                        message,
+                    }),
+                    Err(message) => results.push(InstallOutcome {
+                        serial: target.clone(),
+                        package: Some(package.clone()),
+                        success: false,
+                        message,
+                    }),
+                }
             }
         }
         Ok(results)
@@ -1032,15 +1149,100 @@ async fn export_apk_to_local(
     .await?
 }
 
+// ── AI 任务 ──
+
+#[tauri::command]
+fn get_ai_config(app: AppHandle) -> ai::AiConfig {
+    ai::load_config(&app)
+}
+
+#[tauri::command]
+fn save_ai_config(app: AppHandle, cfg: ai::AiConfig) -> Result<(), String> {
+    ai::save_config(&app, &cfg)
+}
+
+#[tauri::command]
+fn save_ai_tasks(app: AppHandle, tasks: Vec<ai::AiTask>) -> Result<ai::AiConfig, String> {
+    ai::save_tasks(&app, tasks)
+}
+
+#[tauri::command]
+fn get_stream_url() -> Result<String, String> {
+    match stream::stream_port() {
+        Some(p) => Ok(format!("http://127.0.0.1:{}/stream", p)),
+        None => Err("投屏流服务未启动".into()),
+    }
+}
+
+#[tauri::command]
+fn get_ai_task_status(state: State<'_, AppState>) -> ai::AiTaskStatus {
+    ai::task_status(&state.ai_status)
+}
+
+#[tauri::command]
+async fn run_ai_task(
+    app: AppHandle,
+    instruction: String,
+    device: String,
+    targets: Vec<ai::AiTarget>,
+    task_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<ai::AiTaskRecord, String> {
+    let deps = ai::AiDeps {
+        app: app.clone(),
+        config: state.config.clone(),
+        sessions: state.sessions.clone(),
+        status: state.ai_status.clone(),
+    };
+    ai::run_task(deps, instruction, device, targets, task_id).await
+}
+
+#[tauri::command]
+fn cancel_ai_task(state: State<'_, AppState>) {
+    ai::cancel_task(&state.ai_status)
+}
+
+#[tauri::command]
+fn clear_ai_task_records(app: AppHandle) -> Result<(), String> {
+    let mut cfg = ai::load_config(&app);
+    cfg.records.clear();
+    ai::save_config(&app, &cfg)
+}
+
+#[tauri::command]
+fn capture_ai_screenshot(app: AppHandle, id: String, state: State<'_, AppState>) -> Result<String, String> {
+    let session = state.sessions.get(&id).ok_or_else(|| "会话不存在或已结束".to_string())?;
+    let path = {
+        let cfg = state.config.lock().unwrap();
+        adb::resolve(&app, "adb", &cfg.adb_path)
+    };
+    let bytes = adb::screencap(&path, &session.serial, session.display_id)?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    ))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let cfg = config::load(app.handle());
             let controller_pos = cfg.controller_pos;
+            let config_arc = Arc::new(Mutex::new(cfg));
+            let sessions_arc = Arc::new(SessionManager::new());
+            let ai_status_arc = Arc::new(Mutex::new(ai::AiTaskStatus::default()));
             app.manage(AppState {
-                config: Arc::new(Mutex::new(cfg)),
-                sessions: Arc::new(SessionManager::new()),
+                config: config_arc.clone(),
+                sessions: sessions_arc.clone(),
+                ai_status: ai_status_arc.clone(),
+            });
+            stream::start_server(app.handle().clone());
+            ai::spawn_scheduler(ai::AiDeps {
+                app: app.handle().clone(),
+                config: config_arc,
+                sessions: sessions_arc,
+                status: ai_status_arc,
             });
             if let Some((x, y)) = controller_pos {
                 if x > -10000 && y > -10000 {
@@ -1055,6 +1257,11 @@ pub fn run() {
             app.listen("tauri://destroyed", move |_| {
                 if let Some(state) = handle.try_state::<AppState>() {
                     state.sessions.shutdown_all();
+                }
+                // 悬浮遥控器随应用退出一并关闭，避免 override-redirect 窗口残留在桌面
+                if let Some(win) = handle.get_webview_window("controller") {
+                    let _ = win.hide();
+                    let _ = win.close();
                 }
             });
             Ok(())
@@ -1098,6 +1305,7 @@ pub fn run() {
             send_shortcut,
             install_from_local,
             export_and_install,
+            export_and_install_batch,
             export_apk_to_local,
             pair_device,
             remove_device,
@@ -1108,6 +1316,15 @@ pub fn run() {
             set_controller_position,
             resize_controller,
             save_controller_position,
+            get_stream_url,
+            get_ai_config,
+            save_ai_config,
+            save_ai_tasks,
+            get_ai_task_status,
+            run_ai_task,
+            cancel_ai_task,
+            clear_ai_task_records,
+            capture_ai_screenshot,
         ])
         .run(tauri::generate_context!())
         .expect("ScrcpyDesk 启动失败");
