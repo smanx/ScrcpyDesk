@@ -682,6 +682,14 @@ export async function captureAiScreenshot(id) {
   return dataUrl
 }
 
+export async function getAppVersion() {
+  try {
+    return await invoke('get_app_version')
+  } catch (_) {
+    return ''
+  }
+}
+
 export async function getStreamUrl() {
   try {
     return await invoke('get_stream_url')

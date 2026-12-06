@@ -33,6 +33,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 手动触发需要读取最新 tag，必须取完整历史
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -79,15 +82,25 @@ jobs:
         run: node scripts/fetch-binaries.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Set app version from tag
+      - name: Set app version
         shell: bash
         run: |
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            # Tag 触发：强制把配置版本改成 tag 版本，保证 tag 与设置显示完全一致
             VERSION="${GITHUB_REF#refs/tags/v}"
-            node -e "const fs=require('fs');const f='src-tauri/tauri.conf.json';const c=JSON.parse(fs.readFileSync(f));c.version='$VERSION';fs.writeFileSync(f,JSON.stringify(c,null,2))"
-            echo "App version set to $VERSION from tag"
+            echo "Tag build: setting app version to $VERSION"
+            node scripts/set-version.mjs "$VERSION" "$VERSION"
           else
-            echo "Manual run: using version from tauri.conf.json"
+            # 手动触发：取最新 tag 版本，展示版本加 -dev 后缀。
+            # 打包版本保持合法 semver（MSI 不接受字母后缀），展示版本带 -dev。
+            LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
+            if [ -z "$LATEST_TAG" ]; then
+              echo "No tag found; using version from tauri.conf.json"
+              exit 0
+            fi
+            BASE="${LATEST_TAG#v}"
+            echo "Manual build: package version=$BASE, display version=$BASE-dev (latest tag $LATEST_TAG)"
+            node scripts/set-version.mjs "$BASE" "$BASE-dev"
           fi
       - name: Build
         shell: bash

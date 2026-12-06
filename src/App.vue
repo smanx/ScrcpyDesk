@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useMessage, darkTheme } from 'naive-ui'
 import {
   state, currentDevice, init, refreshSessions, saveSettings, saveUiPrefs,
-  copyCommand, stopCast, setNotifier, toggleLanguage, toggleTheme,
+  copyCommand, stopCast, setNotifier, toggleLanguage, toggleTheme, getAppVersion,
 } from './store'
 import { localeState, t, translateError } from './i18n'
 import { themeState } from './theme'
@@ -48,6 +48,7 @@ const customAdb = ref('')
 const customScrcpy = ref('')
 const languagePref = ref('auto')
 const themePref = ref('auto')
+const appVersion = ref('')
 
 function openSettings() {
   customAdb.value = state.config.adb_path || ''
@@ -107,6 +108,7 @@ async function quickToggleTheme() {
 let timer = null
 onMounted(() => {
   init()
+  getAppVersion().then((v) => { appVersion.value = v })
   timer = setInterval(refreshSessions, 2500)
 })
 onUnmounted(() => { if (timer) clearInterval(timer) })
@@ -214,6 +216,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
           <label class="settings-label">{{ t('scrcpyPath') }}</label>
           <n-input v-model:value="customScrcpy" :placeholder="t('pathPlaceholder')" />
           <div class="version-box">
+            <div>{{ t('appVersion') }}：{{ appVersion || t('notDetected') }}</div>
             <div>adb：{{ state.binaryInfo.adb_version || t('notDetected') }}</div>
             <div>scrcpy：{{ scrcpyVersion }}</div>
           </div>

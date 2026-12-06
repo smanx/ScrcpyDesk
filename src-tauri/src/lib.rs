@@ -1166,6 +1166,23 @@ fn save_ai_tasks(app: AppHandle, tasks: Vec<ai::AiTask>) -> Result<ai::AiConfig,
     ai::save_tasks(&app, tasks)
 }
 
+/// 返回应用展示版本号：优先读打包内置的 version-display.txt（可含 -dev 等后缀），
+/// 回退到 tauri.conf.json 编译时注入的版本。
+#[tauri::command]
+fn get_app_version(app: AppHandle) -> String {
+    use tauri::path::BaseDirectory;
+    use tauri::Manager;
+    if let Ok(path) = app.path().resolve("version-display.txt", BaseDirectory::Resource) {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            let v = text.trim();
+            if !v.is_empty() {
+                return v.to_string();
+            }
+        }
+    }
+    app.package_info().version.to_string()
+}
+
 #[tauri::command]
 fn get_stream_url() -> Result<String, String> {
     match stream::stream_port() {
@@ -1316,6 +1333,7 @@ pub fn run() {
             set_controller_position,
             resize_controller,
             save_controller_position,
+            get_app_version,
             get_stream_url,
             get_ai_config,
             save_ai_config,
