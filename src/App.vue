@@ -4,6 +4,7 @@ import { useMessage, darkTheme } from 'naive-ui'
 import {
   state, currentDevice, init, refreshSessions, saveSettings, saveUiPrefs,
   copyCommand, stopCast, setNotifier, toggleLanguage, toggleTheme, getAppVersion,
+  checkAppUpdate, downloadAndInstallUpdate,
 } from './store'
 import { localeState, t, translateError } from './i18n'
 import { themeState } from './theme'
@@ -49,6 +50,41 @@ const customScrcpy = ref('')
 const languagePref = ref('auto')
 const themePref = ref('auto')
 const appVersion = ref('')
+const isWindows = computed(() => navigator.userAgent.includes('Windows'))
+// 更新检查（仅 Windows，用户手动点击触发）
+const updateInfo = ref(null)
+const checkingUpdate = ref(false)
+const updating = ref(false)
+const updateError = ref('')
+
+async function doCheckUpdate() {
+  checkingUpdate.value = true
+  updateError.value = ''
+  updateInfo.value = null
+  try {
+    const info = await checkAppUpdate()
+    updateInfo.value = info
+    if (info.error) updateError.value = info.error
+  } catch (e) {
+    updateError.value = translateError(e)
+  } finally {
+    checkingUpdate.value = false
+  }
+}
+
+async function doInstallUpdate() {
+  if (!updateInfo.value?.downloadUrl || updating.value) return
+  updating.value = true
+  updateError.value = ''
+  try {
+    await downloadAndInstallUpdate(updateInfo.value.downloadUrl, updateInfo.value.assetName)
+    message.success(t('updateInstallerOpened'))
+  } catch (e) {
+    updateError.value = translateError(e)
+  } finally {
+    updating.value = false
+  }
+}
 
 function openSettings() {
   customAdb.value = state.config.adb_path || ''
@@ -219,6 +255,26 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
             <div>{{ t('appVersion') }}：{{ appVersion || t('notDetected') }}</div>
             <div>adb：{{ state.binaryInfo.adb_version || t('notDetected') }}</div>
             <div>scrcpy：{{ scrcpyVersion }}</div>
+          </div>
+
+          <div v-if="isWindows" class="update-box">
+            <div class="update-head">
+              <span>{{ t('updateTitle') }}</span>
+              <n-button size="tiny" secondary :loading="checkingUpdate" @click="doCheckUpdate">
+                {{ t('checkUpdate') }}
+              </n-button>
+            </div>
+            <div v-if="updateError" class="update-error">{{ updateError }}</div>
+            <template v-if="updateInfo && !updateInfo.error">
+              <div v-if="updateInfo.available" class="update-available">
+                <div>{{ t('updateFound', { version: updateInfo.latest }) }}</div>
+                <div class="update-notes">{{ updateInfo.notes }}</div>
+                <n-button size="small" type="primary" :loading="updating" @click="doInstallUpdate">
+                  {{ t('updateNow') }}
+                </n-button>
+              </div>
+              <div v-else class="hint small">{{ t('updateLatest') }}</div>
+            </template>
           </div>
         </div>
         <template #footer>

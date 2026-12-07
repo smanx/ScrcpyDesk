@@ -690,6 +690,14 @@ export async function getAppVersion() {
   }
 }
 
+export async function checkAppUpdate() {
+  return await invoke('check_app_update')
+}
+
+export async function downloadAndInstallUpdate(url, fileName) {
+  return await invoke('download_and_install_update', { url, fileName })
+}
+
 export async function getStreamUrl() {
   try {
     return await invoke('get_stream_url')

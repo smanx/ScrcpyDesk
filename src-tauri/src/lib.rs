@@ -4,6 +4,7 @@ mod apps;
 mod config;
 mod scrcpy;
 mod stream;
+mod updater;
 mod window_focus;
 
 use adb::{BinaryInfo, Device, InstallFlags};
@@ -1184,6 +1185,20 @@ fn get_app_version(app: AppHandle) -> String {
 }
 
 #[tauri::command]
+async fn check_app_update(app: AppHandle) -> updater::UpdateInfo {
+    updater::check_update(app).await
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    url: String,
+    file_name: String,
+) -> Result<String, String> {
+    updater::download_and_install(app, url, file_name).await
+}
+
+#[tauri::command]
 fn get_stream_url() -> Result<String, String> {
     match stream::stream_port() {
         Some(p) => Ok(format!("http://127.0.0.1:{}/stream", p)),
@@ -1334,6 +1349,8 @@ pub fn run() {
             resize_controller,
             save_controller_position,
             get_app_version,
+            check_app_update,
+            download_and_install_update,
             get_stream_url,
             get_ai_config,
             save_ai_config,
