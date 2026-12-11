@@ -4,10 +4,10 @@ import { useMessage, darkTheme } from 'naive-ui'
 import {
   state, currentDevice, init, refreshSessions, saveSettings, saveUiPrefs,
   copyCommand, stopCast, setNotifier, toggleLanguage, toggleTheme, getAppVersion,
-  checkAppUpdate, downloadAndInstallUpdate,
+  checkAppUpdate, downloadAndInstallUpdate, openExternalUrl,
 } from './store'
-import { localeState, t, translateError } from './i18n'
-import { themeState } from './theme'
+import { localeState, t, translateError, setLanguagePreference } from './i18n'
+import { themeState, setThemePreference } from './theme'
 import DeviceView from './components/DeviceView.vue'
 import AppView from './components/AppView.vue'
 import AiTaskView from './components/AiTaskView.vue'
@@ -50,6 +50,11 @@ const customScrcpy = ref('')
 const languagePref = ref('auto')
 const themePref = ref('auto')
 const appVersion = ref('')
+const GITHUB_URL = 'https://github.com/smanx/ScrcpyDesk'
+async function openGithub() {
+  try { await openExternalUrl(GITHUB_URL) }
+  catch (e) { message.error(translateError(e)) }
+}
 const isWindows = computed(() => navigator.userAgent.includes('Windows'))
 // 更新检查（仅 Windows，用户手动点击触发）
 const updateInfo = ref(null)
@@ -103,6 +108,16 @@ async function doSaveSettings() {
   } catch (e) {
     message.error(translateError(e))
   }
+}
+
+// 设置里的语言/主题切换立即生效并持久化（无需点保存、不关闭抽屉）
+async function onLanguageChange(value) {
+  setLanguagePreference(value)
+  try { await saveUiPrefs(value, themeState.preference) } catch (_) { /* 静默 */ }
+}
+async function onThemeChange(value) {
+  setThemePreference(value)
+  try { await saveUiPrefs(localeState.language, value) } catch (_) { /* 静默 */ }
 }
 
 function sessionLabel(session) {
@@ -237,11 +252,11 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       <n-drawer-content :title="t('settings')" closable>
         <div class="settings-block">
           <div class="settings-title">{{ t('languageLabel') }}</div>
-          <n-radio-group v-model:value="languagePref" size="small">
+          <n-radio-group :value="languagePref" size="small" @update:value="(v) => { languagePref = v; onLanguageChange(v) }">
             <n-radio-button v-for="opt in languageOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</n-radio-button>
           </n-radio-group>
           <div class="settings-title spaced">{{ t('themeLabel') }}</div>
-          <n-radio-group v-model:value="themePref" size="small">
+          <n-radio-group :value="themePref" size="small" @update:value="(v) => { themePref = v; onThemeChange(v) }">
             <n-radio-button v-for="opt in themeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</n-radio-button>
           </n-radio-group>
 
@@ -255,6 +270,11 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
             <div>{{ t('appVersion') }}：{{ appVersion || t('notDetected') }}</div>
             <div>adb：{{ state.binaryInfo.adb_version || t('notDetected') }}</div>
             <div>scrcpy：{{ scrcpyVersion }}</div>
+          </div>
+
+          <div class="github-link" @click="openGithub">
+            <span>⭐ {{ t('githubRepo') }}</span>
+            <span class="github-link-url">{{ GITHUB_URL }}</span>
           </div>
 
           <div v-if="isWindows" class="update-box">

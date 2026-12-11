@@ -690,6 +690,10 @@ export async function getAppVersion() {
   }
 }
 
+export async function openExternalUrl(url) {
+  return await invoke('open_external_url', { url })
+}
+
 export async function checkAppUpdate() {
   return await invoke('check_app_update')
 }
