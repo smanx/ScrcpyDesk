@@ -14,10 +14,11 @@ const pairCode = ref('')
 const pairing = ref(false)
 const enablingWifi = ref('')
 const deviceMenu = reactive({ visible: false, x: 0, y: 0, serial: '' })
-// USB 设备物理连着，移除后刷新还会出现，因此禁用移除
+// 在线的 USB 设备物理连着，移除后刷新还会出现，因此禁用移除；
+// 离线的 USB 设备仅存在于历史记录中，可以移除。
 const menuDeviceIsUsb = computed(() => {
   const d = allDevices.value.find((item) => item.serial === deviceMenu.serial)
-  return d ? d.transport === 'usb' : false
+  return !!d && d.transport === 'usb' && isOnline(d)
 })
 const restoreOpen = ref(false)
 const restoredDevices = computed(() => state.config.removed_devices || [])
@@ -31,7 +32,10 @@ const nameCounts = computed(() => {
 })
 
 function showIdentifier(device) {
-  return nameCounts.value[device.name] > 1
+  // WiFi / 网络设备始终显示 IP（serial 即 IP:端口），便于识别和连接；
+  // USB 设备仅在同名（USB+WiFi 或重复）时才用序列号区分。
+  const isNetwork = device.transport === 'wifi' || device.serial.includes(':')
+  return isNetwork || nameCounts.value[device.name] > 1
 }
 
 function isOnline(device) {
@@ -151,7 +155,7 @@ onUnmounted(() => window.removeEventListener('click', closeDeviceMenu))
         <div class="device-meta">
           <div class="device-name">{{ d.name }}</div>
           <div class="device-badges">
-            <span class="badge">{{ d.transport === 'wifi' ? 'WiFi' : 'USB' }}</span>
+            <span class="badge">{{ d.transport === 'wifi' ? t('network') : 'USB' }}</span>
             <span class="badge" :class="isOnline(d) ? 'online' : 'offline'">
               {{ isOnline(d) ? t('connected') : t('offline') }}
             </span>

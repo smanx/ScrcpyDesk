@@ -477,13 +477,12 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
           </n-button>
           <div class="footer-spacer"></div>
           <n-button
-            v-if="!installDialog.result"
             type="primary"
             :loading="installDialog.busy"
-            :disabled="!installDialog.targets.length"
+            :disabled="!installDialog.targets.length || (installDialog.mode === 'transfer' && !installDialog.apps.length)"
             @click="confirmInstall"
           >
-            {{ t('installConfirm') }}
+            {{ installDialog.result ? t('installRetry') : t('installConfirm') }}
           </n-button>
         </div>
       </template>
