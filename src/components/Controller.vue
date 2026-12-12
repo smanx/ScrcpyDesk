@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow, PhysicalPosition } from '@tauri-apps/api/window'
@@ -17,6 +17,18 @@ const skipped = ref(0)
 const cooldown = ref(false)
 const idle = ref(false)
 const textPanel = ref(false)
+const edge = ref('bottom') // 吸附边：top/bottom/left/right
+const edgeOffset = ref(0)
+const barThickness = ref(0)
+const barGeom = ref(null) // {w,h} 当前栏几何，用于判断滚动方向
+const scrollState = reactive({ left: 0, right: 0, top: 0, bottom: 0 })
+const scrolling = ref(false)
+let scrollHideTimer = null
+function markScrolling() {
+  scrolling.value = true
+  clearTimeout(scrollHideTimer)
+  scrollHideTimer = setTimeout(() => { scrolling.value = false }, 900)
+}
 const inputText = ref('')
 const adbKeyboardReady = ref(false)
 const previousIme = ref('')
@@ -24,21 +36,12 @@ const imeSessionId = ref('') // 记录启用 ADBKeyboard 的会话，切换时�
 const inputBusy = ref(false)
 let idleTimer = null
 let timer = null
-let unlistenMove = null
+let snapTimer = null
 let unlistenFps = null
 let fpsTimer = null
-let saveTimer = null
 let statusTimer = null
 
 const appWindow = getCurrentWindow()
-let dragOrigin = null
-let dragMoved = false
-// 窗口位置与缩放只在初始化/拖动结束时读取，拖动过程中基准保持不变
-let winX = 0
-let winY = 0
-let winScale = 1
-let pendingPos = null
-let settingPos = false
 
 const selected = computed(
   () => sessions.value.find((s) => s.id === selectedId.value) || sessions.value[0] || null,
@@ -90,9 +93,8 @@ const windowActions = computed(() => [
   { shortcut: 'fps', icon: 'ƒ', label: t('remoteFps') },
 ])
 
-const currentActions = computed(() =>
-  tab.value === 'device' ? deviceActions.value : windowActions.value,
-)
+// 所有按钮列成一排：合并设备动作与窗口动作
+const allActions = computed(() => [...deviceActions.value, ...windowActions.value])
 
 // 速率：实时帧率 × 分辨率像素数 = 每秒处理的百万像素数
 const rate = computed(() => {
@@ -117,13 +119,66 @@ function showStatus(text) {
   }, 2200)
 }
 
-async function applySize() {
-  const width = expanded.value ? 380 : 72
-  const height = expanded.value ? 350 : 72
+// 吸附定位：长度跟随当前窗口在该边方向上的尺寸，由后端按显示器计算并设置
+async function applyBarGeometry() {
   try {
-    await invoke('resize_controller', { width, height })
+    // 折叠态用细条厚度（18px），展开态用配置的厚度（0=默认）
+    const thickness = expanded.value ? barThickness.value : 18
+    const geom = await invoke('snap_controller', {
+      edge: edge.value,
+      offset: edgeOffset.value,
+      thickness,
+      collapsed: !expanded.value,
+    })
+    if (geom) barGeom.value = { x: geom[0], y: geom[1], w: geom[2], h: geom[3] }
   } catch (_) { /* 忽略 */ }
 }
+
+const isHorizontal = computed(() => edge.value === 'top' || edge.value === 'bottom')
+
+// 滚轮 / 按住拖动滚动控制栏内容
+function onWheel(event) {
+  const el = scrollContainer.value
+  if (!el) return
+  if (isHorizontal.value) {
+    el.scrollLeft += event.deltaY
+  } else {
+    el.scrollTop += event.deltaY
+  }
+  markScrolling()
+  updateScrollState()
+}
+function updateScrollState() {
+  const el = scrollContainer.value
+  if (!el) return
+  scrollState.left = el.scrollLeft > 2
+  scrollState.right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+  scrollState.top = el.scrollTop > 2
+  scrollState.bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 2
+}
+let scrollDrag = null
+function onScrollDragDown(event) {
+  const el = scrollContainer.value
+  if (!el || event.button !== 0) return
+  if (event.target.closest('[data-no-drag]')) return
+  scrollDrag = { x: event.clientX, y: event.clientY, left: el.scrollLeft, top: el.scrollTop }
+  try { event.currentTarget.setPointerCapture?.(event.pointerId) } catch (_) {}
+}
+function onScrollDragMove(event) {
+  if (!scrollDrag) return
+  const el = scrollContainer.value
+  if (!el) return
+  if (isHorizontal.value) el.scrollLeft = scrollDrag.left - (event.clientX - scrollDrag.x)
+  else el.scrollTop = scrollDrag.top - (event.clientY - scrollDrag.y)
+  markScrolling()
+  updateScrollState()
+}
+function onScrollDragUp(event) {
+  if (!scrollDrag) return
+  scrollDrag = null
+  try { event.currentTarget.releasePointerCapture?.(event.pointerId) } catch (_) {}
+}
+const scrollContainer = ref(null)
 
 function isOffScreen(x, y) {
   // Windows 隐藏窗口会报告 -32000；不要把这种哨兵值持久化
@@ -138,14 +193,23 @@ function persist() {
     y,
     expanded: expanded.value,
     tab: tab.value,
+    edge: edge.value,
+    edgeOffset: edgeOffset.value,
+    thickness: barThickness.value,
   }).catch(() => {})
 }
 
-function toggle() {
+async function toggle() {
   expanded.value = !expanded.value
-  // 折叠成悬浮球时重置闲置计时，避免展开期积累的 idle 状态带进来
   markActive()
-  applySize()
+  await applyBarGeometry()
+  persist()
+}
+
+// 吸附边改变时重新定位
+async function setEdge(next) {
+  edge.value = next
+  await applyBarGeometry()
   persist()
 }
 
@@ -165,90 +229,13 @@ function markActive() {
 }
 
 // 用 pointer 事件手动拖动：区分点击与拖动，折叠/展开态通用
-function onPointerDown(event) {
-  markActive()
-  if (event.button !== 0) return
-  if (event.target.closest('[data-no-drag]')) return
-  // 基准取缓存值（初始化/上次拖动结束时读取），拖动期间绝不改写
-  dragOrigin = {
-    winX,
-    winY,
-    scale: winScale,
-    // 必须用屏幕绝对坐标：clientX/clientY 是窗口相对坐标，窗口移动后基准会漂移导致来回震荡
-    screenX: event.screenX,
-    screenY: event.screenY,
-    target: event.target,
-  }
-  dragMoved = false
-  pendingPos = null
-  // 捕获指针：窗口跟随光标移动后，光标离开元素仍能继续收到 pointermove
-  try {
-    event.currentTarget.setPointerCapture?.(event.pointerId)
-  } catch (_) { /* 忽略 */ }
-}
-
-function onPointerMove(event) {
-  markActive()
-  if (!dragOrigin) return
-  const dx = event.screenX - dragOrigin.screenX
-  const dy = event.screenY - dragOrigin.screenY
-  if (!dragMoved && Math.hypot(dx, dy) < 4) return
-  dragMoved = true
-  // 只记录最新目标，由 applyPendingPosition 串行下发，避免并发 setPosition 互相覆盖
-  pendingPos = {
-    x: Math.round(dragOrigin.winX + dx * dragOrigin.scale),
-    y: Math.round(dragOrigin.winY + dy * dragOrigin.scale),
-  }
-  applyPendingPosition()
-}
-
-async function applyPendingPosition() {
-  if (settingPos) return
-  settingPos = true
-  while (pendingPos) {
-    const target = pendingPos
-    pendingPos = null
-    try {
-      await appWindow.setPosition(new PhysicalPosition(target.x, target.y))
-    } catch (_) { /* 忽略 */ }
-  }
-  settingPos = false
-}
-
-async function onPointerUp(event) {
-  markActive()
-  if (!dragOrigin) return
-  const wasDragging = dragMoved
-  const target = dragOrigin.target
-  dragOrigin = null
-  dragMoved = false
-  try {
-    event.currentTarget.releasePointerCapture?.(event.pointerId)
-  } catch (_) { /* 忽略 */ }
-  if (wasDragging) {
-    // 等待串行队列清空后再读取最终位置，避免读到中间态
-    while (settingPos || pendingPos) {
-      await new Promise((resolve) => setTimeout(resolve, 16))
-    }
-    try {
-      const outer = await appWindow.outerPosition()
-      winX = outer.x
-      winY = outer.y
-      position.value = [outer.x, outer.y]
-      persist()
-    } catch (_) { /* 忽略 */ }
-  } else if (target.closest('.remote-fab')) {
-    toggle()
-  }
-}
-
 async function refresh() {
   try {
     const next = await invoke('list_sessions')
     // 会话从无到有时（悬浮窗首次显示）：默认展开，并重置为不透明
     if (!sessions.value.length && next.length) {
       expanded.value = true
-      applySize()
+      applyBarGeometry()
       markActive()
     }
     sessions.value = next
@@ -362,38 +349,14 @@ onMounted(async () => {
     setThemePreference(cfg.theme || 'auto')
     expanded.value = cfg.controller_expanded !== false
     tab.value = cfg.controller_tab === 'window' ? 'window' : 'device'
-    if (cfg.controller_pos && !isOffScreen(cfg.controller_pos[0], cfg.controller_pos[1])) {
-      position.value = cfg.controller_pos
-      await invoke('set_controller_position', { x: cfg.controller_pos[0], y: cfg.controller_pos[1] })
-    }
+    edge.value = cfg.controller_edge || 'bottom'
+    edgeOffset.value = cfg.controller_edge_offset || 0
+    barThickness.value = cfg.controller_bar_thickness || 0
   } catch (_) { /* 忽略 */ }
 
-  // 初始化拖动基准：只读一次，之后拖动期间保持不变
-  try {
-    const outer = await appWindow.outerPosition()
-    winX = outer.x
-    winY = outer.y
-    winScale = await appWindow.scaleFactor()
-  } catch (_) {
-    winX = position.value?.[0] ?? 0
-    winY = position.value?.[1] ?? 0
-    winScale = window.devicePixelRatio || 1
-  }
-
-  await applySize()
-  try {
-    unlistenMove = await listen('tauri://move', (event) => {
-      if (dragOrigin) return // 拖动中由拖动手流程接管，避免中间态覆盖基准
-      const p = event.payload
-      if (p && !isOffScreen(p.x, p.y)) {
-        winX = p.x
-        winY = p.y
-        position.value = [Math.round(p.x), Math.round(p.y)]
-        clearTimeout(saveTimer)
-        saveTimer = setTimeout(persist, 500)
-      }
-    })
-  } catch (_) { /* 忽略 */ }
+  // 吸附定位：长度跟随主窗口；定时重新吸附以跟随主窗口移动/缩放
+  await applyBarGeometry()
+  snapTimer = setInterval(() => { applyBarGeometry() }, 200)
 
   try {
     unlistenFps = await listen('scrcpy-fps', (event) => {
@@ -421,11 +384,11 @@ onUnmounted(() => {
   }
   document.body.classList.remove('remote-window')
   clearInterval(timer)
-  clearTimeout(saveTimer)
+  clearInterval(snapTimer)
   clearTimeout(statusTimer)
   clearTimeout(fpsTimer)
   clearTimeout(idleTimer)
-  if (unlistenMove) unlistenMove()
+  clearTimeout(scrollHideTimer)
   if (unlistenFps) unlistenFps()
 })
 </script>
@@ -433,49 +396,23 @@ onUnmounted(() => {
 <template>
   <div
     class="remote-root"
-    :class="{ collapsed: !expanded, idle }"
-    @pointerdown="onPointerDown"
-    @pointermove="onPointerMove"
-    @pointerup="onPointerUp"
-    @pointercancel="onPointerUp"
+    :class="[isHorizontal ? 'horizontal' : 'vertical', { collapsed: !expanded, idle }]"
   >
     <template v-if="expanded">
-      <div class="remote-head">
-        <span class="remote-title">{{ t('remoteTitle') }}</span>
-        <span v-if="fps !== null" class="remote-metrics">
-          <span>{{ selected?.resolution || '--' }}</span>
-          <span class="remote-sep">·</span>
-          <span>{{ rate ?? '--' }} MP/s</span>
-          <span class="remote-sep">·</span>
-          <span>{{ fps }} FPS</span>
-          <span class="remote-sep">·</span>
-          <span :class="{ 'remote-skipped': skipped > 0 }">{{ skipped }} 丢包</span>
-        </span>
-        <button class="remote-x" data-no-drag :title="t('remoteCollapse')" @click="toggle">–</button>
-      </div>
-      <div class="remote-select">
-        <select v-model="selectedId" data-no-drag :disabled="!sessions.length">
-          <option v-for="opt in sessionOptions" :key="opt.value" :value="opt.value">
-            {{ opt.label }}
-          </option>
-        </select>
-      </div>
-      <div class="remote-tabs">
+      <div
+        ref="scrollContainer"
+        class="remote-scroll"
+        :class="{ scrolling }"
+        @wheel.prevent="onWheel"
+        @scroll="updateScrollState"
+        @pointerdown="onScrollDragDown"
+        @pointermove="onScrollDragMove"
+        @pointerup="onScrollDragUp"
+        @pointercancel="onScrollDragUp"
+      >
         <button
-          data-no-drag
-          :class="{ active: tab === 'device' }"
-          @click="switchTab('device')"
-        >{{ t('remoteDeviceTab') }}</button>
-        <button
-          data-no-drag
-          :class="{ active: tab === 'window' }"
-          @click="switchTab('window')"
-        >{{ t('remoteWindowTab') }}</button>
-      </div>
-      <div class="remote-grid">
-        <button
-          v-for="(item, index) in currentActions"
-          :key="`${tab}-${index}`"
+          v-for="(item, index) in allActions"
+          :key="index"
           data-no-drag
           class="remote-tile"
           :title="item.label"
@@ -483,36 +420,33 @@ onUnmounted(() => {
           @click="press(item)"
         >
           <span class="remote-icon">{{ item.icon }}</span>
-          <span class="remote-label">{{ item.label }}</span>
         </button>
       </div>
-      <div v-if="textPanel" class="remote-text-panel">
+      <div v-if="textPanel" class="remote-text-panel" data-no-drag>
         <div class="text-panel-head">
           <span>{{ t('remoteTextInput') }}</span>
-          <button class="remote-x" data-no-drag :title="t('close')" @click="closeTextPanel">×</button>
+          <button class="remote-x" :title="t('close')" @click="closeTextPanel">×</button>
         </div>
         <template v-if="!adbKeyboardReady">
           <p class="text-panel-hint">{{ t('imeInstallHint') }}</p>
-          <button class="text-panel-action" data-no-drag :disabled="inputBusy" @click="enableIme">
+          <button class="text-panel-action" :disabled="inputBusy" @click="enableIme">
             {{ inputBusy ? '…' : t('imeInstallAction') }}
           </button>
         </template>
         <template v-else>
           <textarea
             v-model="inputText"
-            data-no-drag
             class="text-panel-input"
             :placeholder="t('textInputPlaceholder')"
             rows="3"
             @keydown.ctrl.enter="sendInputText"
           ></textarea>
-          <button class="text-panel-action" data-no-drag :disabled="inputBusy || !inputText" @click="sendInputText">
+          <button class="text-panel-action" :disabled="inputBusy || !inputText" @click="sendInputText">
             {{ inputBusy ? '…' : t('textSend') }}
           </button>
         </template>
       </div>
-      <div class="remote-status">{{ status }}</div>
     </template>
-    <button v-else class="remote-fab" data-fab :title="t('remoteTitle')"></button>
+    <button v-else class="remote-fab" data-fab :title="t('remoteTitle')" @click="toggle">≡</button>
   </div>
 </template>

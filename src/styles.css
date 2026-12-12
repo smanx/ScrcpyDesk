@@ -396,8 +396,7 @@ html { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; 
 .n-button { font-weight: 600; }
 .n-input { border-radius: 10px !important; }
 
-/* ── 投屏悬浮遥控器（独立透明窗口） ── */
-/* 悬浮窗页面：彻底清空页面背景，避免圆形按钮外的矩形区域透出底色 */
+/* ── 投屏悬浮控制栏（贴边独立透明窗口） ── */
 html:has(.remote-root),
 body.remote-window,
 body:has(.remote-root),
@@ -408,78 +407,69 @@ body:has(.remote-root),
   user-select: none;
 }
 .remote-root {
-  width: 100%; height: 100%; padding: 8px;
-  display: flex; flex-direction: column; gap: 6px;
+  width: 100%; height: 100%; padding: 5px;
+  display: flex; gap: 5px;
   transition: opacity .4s ease;
-  border-radius: 16px;
-  background: rgba(18, 24, 40, .88);
+  border-radius: 12px;
+  background: rgba(18, 24, 40, .9);
   border: 1px solid rgba(148, 163, 184, .28);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, .38);
-  backdrop-filter: blur(16px);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .4);
+  backdrop-filter: blur(14px);
   color: #e8eef8;
   font-family: Inter, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  box-sizing: border-box;
 }
-/* 折叠态：去掉矩形容器的边框/背景/阴影，只保留圆形悬浮球 */
-.remote-root.collapsed {
-  padding: 0;
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  /* 窗口比圆球大一圈，给 drop-shadow 留出溢出空间，避免阴影被矩形边界裁切 */
-  align-items: center;
-  justify-content: center;
-}
-/* 3 秒无操作后削弱存在感：仅折叠成悬浮球时生效，展开面板保持原透明度 */
-.remote-root.collapsed.idle { opacity: .3; }
-.remote-root.collapsed.idle:hover { opacity: 1; }
+/* 水平吸附（上/下）：纵向排布，按钮横向滚动 */
+.remote-root.horizontal { flex-direction: column; }
+/* 垂直吸附（左/右）：横向排布，按钮纵向滚动 */
+.remote-root.vertical { flex-direction: row; }
+
 .remote-head {
-  display: flex; align-items: center; gap: 4px; height: 20px;
-  cursor: move; flex: none;
+  display: flex; align-items: center; gap: 4px; flex: none; min-height: 18px;
+  cursor: move;
 }
-.remote-title {
-  flex: 1; min-width: 0; font-size: 11px; font-weight: 700; letter-spacing: .3px;
-  color: #b9c6dc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.remote-metrics {
-  flex: none; display: flex; align-items: center; gap: 3px;
-  padding: 1px 5px; border-radius: 5px; font-size: 9px; font-weight: 700;
-  color: #8ee7bb; background: rgba(34, 197, 94, .14);
-  font-variant-numeric: tabular-nums; white-space: nowrap;
-}
+.vertical .remote-head { flex-direction: column; min-width: 18px; }
+.remote-title { flex: 1; min-width: 0; font-size: 10px; font-weight: 700; color: #b9c6dc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vertical .remote-title { display: none; }
+.remote-metrics { flex: none; display: flex; align-items: center; gap: 3px; padding: 1px 4px; border-radius: 5px; font-size: 8px; font-weight: 700; color: #8ee7bb; background: rgba(34, 197, 94, .14); white-space: nowrap; }
+.vertical .remote-metrics { display: none; }
 .remote-sep { color: #64748b; }
-.remote-skipped { color: #fbbf24; font-weight: 600; }
-.remote-x {
-  width: 18px; height: 18px; flex: none; padding: 0; line-height: 1;
-  border: none; border-radius: 5px; background: transparent; color: #94a3b8;
-  font-size: 14px; cursor: pointer;
-}
+.remote-skipped { color: #fbbf24; }
+.remote-head-actions { display: flex; gap: 3px; flex: none; }
+.vertical .remote-head-actions { flex-direction: column; }
+.edge-btn { width: 18px; height: 18px; padding: 0; line-height: 1; border: none; border-radius: 5px; background: rgba(255,255,255,.06); color: #94a3b8; font-size: 11px; cursor: pointer; }
+.edge-btn.active { background: rgba(109, 94, 252, .45); color: #fff; }
+.edge-btn:hover { background: rgba(255,255,255,.16); color: #fff; }
+.remote-x { width: 18px; height: 18px; padding: 0; line-height: 1; border: none; border-radius: 5px; background: transparent; color: #94a3b8; font-size: 14px; cursor: pointer; }
 .remote-x:hover { background: rgba(255, 255, 255, .12); color: #fff; }
-.remote-select select {
-  width: 100%; height: 26px; padding: 0 6px; font-size: 11px;
-  color: #e8eef8; background: rgba(255, 255, 255, .08);
-  border: 1px solid rgba(148, 163, 184, .22); border-radius: 7px; outline: none;
-  font-family: inherit; cursor: pointer;
-}
-.remote-select select:disabled { opacity: .5; cursor: default; }
+
+.remote-toolbar { display: flex; gap: 4px; flex: none; }
+.vertical .remote-toolbar { flex-direction: column; }
+.remote-select { flex: 1; min-width: 0; }
+.remote-select select { width: 100%; height: 24px; padding: 0 5px; font-size: 10px; color: #e8eef8; background: rgba(255, 255, 255, .08); border: 1px solid rgba(148, 163, 184, .22); border-radius: 6px; outline: none; font-family: inherit; cursor: pointer; }
+.remote-select select:disabled { opacity: .5; }
 .remote-select option { background: #172033; color: #e8eef8; }
 .remote-tabs { display: flex; gap: 4px; flex: none; }
-.remote-tabs button {
-  flex: 1; height: 24px; padding: 0; border-radius: 7px;
-  border: 1px solid transparent; background: rgba(255, 255, 255, .05);
-  color: #94a3b8; font-size: 11px; font-weight: 600; cursor: pointer;
-  font-family: inherit;
+.remote-tabs button { flex: 1; height: 24px; padding: 0; border-radius: 6px; border: 1px solid transparent; background: rgba(255, 255, 255, .05); color: #94a3b8; font-size: 10px; font-weight: 600; cursor: pointer; font-family: inherit; white-space: nowrap; }
+.remote-tabs button.active { background: rgba(109, 94, 252, .32); border-color: rgba(148, 163, 184, .28); color: #fff; }
+
+/* 可滚动的按钮容器：横条横向滚动，竖条纵向滚动 */
+.remote-scroll {
+  flex: 1; min-height: 0; min-width: 0;
+  display: flex; gap: 5px; overflow: auto;
+  scrollbar-width: none; /* 默认隐藏 */
+  scrollbar-color: transparent transparent;
 }
-.remote-tabs button.active {
-  background: rgba(109, 94, 252, .32); border-color: rgba(148, 163, 184, .28); color: #fff;
-}
-.remote-grid {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; flex: 1; min-height: 0;
-  align-content: start;
-}
+.horizontal .remote-scroll { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+.vertical .remote-scroll { flex-direction: column; overflow-y: auto; overflow-x: hidden; }
+.remote-scroll::-webkit-scrollbar { width: 0; height: 0; }
+/* 滚动时短暂显示细滚动条 */
+.remote-scroll.scrolling { scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.55) transparent; }
+.remote-scroll.scrolling::-webkit-scrollbar { height: 3px; width: 3px; }
+.remote-scroll.scrolling::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, .55); border-radius: 2px; }
+.remote-scroll.scrolling::-webkit-scrollbar-track { background: transparent; }
 .remote-tile {
-  height: 46px; padding: 3px 2px; border-radius: 9px;
+  flex: none; width: 52px; height: 46px; padding: 3px 2px; border-radius: 9px;
   border: 1px solid rgba(148, 163, 184, .22);
   background: rgba(255, 255, 255, .07); color: #f1f5f9;
   cursor: pointer; transition: background .15s, transform .12s;
@@ -491,44 +481,30 @@ body:has(.remote-root),
 .remote-tile:hover:not(:disabled) { background: rgba(109, 94, 252, .38); }
 .remote-tile:active:not(:disabled) { transform: scale(.94); }
 .remote-tile:disabled { opacity: .4; cursor: not-allowed; }
-/* 文本输入面板 */
-.remote-text-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
-.text-panel-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 700; color: #b9c6dc; }
-.text-panel-hint { margin: 0; font-size: 10px; line-height: 1.5; color: var(--muted); }
-.text-panel-input {
-  flex: 1; min-height: 50px; resize: none; padding: 6px 8px; font-size: 12px;
-  color: #e8eef8; background: rgba(255,255,255,.08);
-  border: 1px solid rgba(148,163,184,.28); border-radius: 8px; outline: none;
-  font-family: inherit;
-}
-.text-panel-action {
-  flex: none; height: 28px; border-radius: 8px; border: none; cursor: pointer;
-  background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; font-family: inherit;
-}
-.text-panel-action:disabled { opacity: .4; cursor: not-allowed; }
-.remote-status {
-  height: 14px; flex: none; text-align: center; font-size: 10px;
-  color: #8ee7bb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-/* iOS AssistiveTouch 风格悬浮球 */
-.remote-fab {
-  /* 固定 45px 圆球，居中在 72px 窗口内，四周留出 13.5px 给阴影完整溢出 */
-  width: 45px; height: 45px; padding: 0; flex: none;
-  border: 1px solid rgba(148, 163, 184, .28);
-  border-radius: 50%;
-  /* 与悬浮面板一致的背景透明度；不用 backdrop-filter，否则 WebView2 会在圆形外露出矩形模糊区 */
-  background: rgba(18, 24, 40, .88);
-  /* 双层柔和阴影：近层贴边 + 远层扩散，渐变连续不被裁切产生断层 */
-  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .38)) drop-shadow(0 0 9px rgba(0, 0, 0, .2));
-  cursor: grab; display: flex; align-items: center; justify-content: center;
-}
-.remote-fab:active { cursor: grabbing; }
-.remote-fab::before {
-  content: ''; width: 14px; height: 14px; border-radius: 4px;
-  border: 1.5px solid rgba(255, 255, 255, .95);
-  background: transparent;
-}
 
+.scroll-indicator { position: absolute; z-index: 2; color: #8ee7bb; font-size: 14px; pointer-events: none; background: rgba(18,24,40,.7); border-radius: 4px; padding: 0 3px; }
+.scroll-indicator.start { left: 2px; top: 50%; transform: translateY(-50%); }
+.scroll-indicator.end { right: 2px; top: 50%; transform: translateY(-50%); }
+.vertical .scroll-indicator.start { left: 50%; top: 2px; transform: translateX(-50%); }
+.vertical .scroll-indicator.end { left: 50%; bottom: 2px; transform: translateX(-50%); }
+
+.remote-text-panel { flex: none; display: flex; flex-direction: column; gap: 5px; padding: 4px; border-radius: 8px; background: rgba(0,0,0,.25); }
+.text-panel-head { display: flex; align-items: center; justify-content: space-between; font-size: 10px; font-weight: 700; color: #b9c6dc; }
+.text-panel-hint { margin: 0; font-size: 9px; line-height: 1.4; color: #94a3b8; }
+.text-panel-input { min-height: 44px; resize: none; padding: 5px 6px; font-size: 11px; color: #e8eef8; background: rgba(255,255,255,.08); border: 1px solid rgba(148,163,184,.28); border-radius: 7px; outline: none; font-family: inherit; }
+.text-panel-action { flex: none; height: 26px; border-radius: 7px; border: none; cursor: pointer; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; font-family: inherit; }
+.text-panel-action:disabled { opacity: .4; cursor: not-allowed; }
+.remote-status { height: 12px; flex: none; text-align: center; font-size: 9px; color: #8ee7bb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 折叠态：贴边细条，点击展开 */
+.remote-root.collapsed { padding: 0; background: rgba(18, 24, 40, .82); border-color: rgba(148, 163, 184, .2); border-radius: 8px; }
+.remote-root.collapsed.idle { opacity: .35; }
+.remote-root.collapsed.idle:hover { opacity: 1; }
+.remote-fab {
+  width: 100%; height: 100%; padding: 0; border: none; background: transparent;
+  color: #b9c6dc; font-size: 16px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
 
 /* ── AI 任务 ── */
 .ai-page { display: flex; flex-direction: column; gap: 16px; }
@@ -731,3 +707,6 @@ body:has(.remote-root),
 .github-link-url { font-size: 10px; color: var(--accent); word-break: break-all; }
 /* ── 自适应分辨率开关 ── */
 .flex-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--text); }
+/* 控制栏按钮铺满条：竖条时按钮宽度自适应 */
+.remote-root.vertical .remote-scroll { flex-direction: column; }
+.remote-root.vertical .remote-tile { width: 100%; height: 44px; flex-direction: row; gap: 5px; justify-content: flex-start; padding: 0 8px; }

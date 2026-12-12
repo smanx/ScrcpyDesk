@@ -6,6 +6,7 @@ mod scrcpy;
 mod stream;
 mod updater;
 mod window_focus;
+mod window_rect;
 
 use adb::{BinaryInfo, Device, InstallFlags};
 use apps::AppEntry;
@@ -650,7 +651,8 @@ fn get_controller_prefs(state: State<'_, AppState>) -> (Option<(i32, i32)>, bool
 fn show_controller(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("controller") {
         win.show().map_err(|e| e.to_string())?;
-        let _ = win.set_always_on_top(true);
+        // 与主窗口同层级：主窗口被其它窗口覆盖时，控制栏也应被覆盖
+        let _ = win.set_always_on_top(false);
     }
     Ok(())
 }
@@ -694,12 +696,18 @@ fn save_controller_position(
     y: i32,
     expanded: bool,
     tab: String,
+    edge: Option<String>,
+    edge_offset: Option<i32>,
+    thickness: Option<u32>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let mut cfg = state.config.lock().unwrap();
     cfg.controller_pos = Some((x, y));
     cfg.controller_expanded = expanded;
     cfg.controller_tab = tab;
+    if let Some(e) = edge { cfg.controller_edge = e; }
+    if let Some(o) = edge_offset { cfg.controller_edge_offset = o; }
+    if let Some(t) = thickness { cfg.controller_bar_thickness = t; }
     config::save(&app, &cfg)
 }
 
@@ -1185,6 +1193,57 @@ fn get_app_version(app: AppHandle) -> String {
 }
 
 /// 返回控制端主显示器的本地 PPI（供 PPI/DPI 配置提示）
+/// 把悬浮控制栏吸附到主软件窗口的指定边；返回计算出的物理几何 {x,y,w,h}。
+/// 控制栏跟随主窗口移动/缩放（前端定时调用本命令重新吸附）。
+/// edge: bottom/top/left/right；offset 为沿边两端留白；thickness 为栏厚度（0=用默认）。
+#[tauri::command]
+fn snap_controller(
+    app: AppHandle,
+    edge: String,
+    offset: i32,
+    thickness: u32,
+    collapsed: bool,
+) -> Result<(i32, i32, u32, u32), String> {
+    let controller = app.get_webview_window("controller").ok_or("控制栏窗口不存在")?;
+    // 优先吸附 scrcpy 投屏画面窗口；找不到时回退到主窗口
+    let (mx, my, mw, mh) = match window_rect::scrcpy_window_bounds() {
+        Some((x, y, w, h)) => (x, y, w, h),
+        None => {
+            let main = app.get_webview_window("main").ok_or("主窗口不存在")?;
+            let mp = main.outer_position().map_err(|e| e.to_string())?;
+            let ms = main.outer_size().map_err(|e| e.to_string())?;
+            (mp.x, mp.y, ms.width as i32, ms.height as i32)
+        }
+    };
+    let scale = app.get_webview_window("main")
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0);
+    let off = offset.max(0).min(mw.min(mh) / 2);
+    let thick = if thickness > 0 {
+        (thickness as f64 * scale).round() as i32
+    } else {
+        (56.0 * scale).round() as i32 // 默认厚度
+    };
+    // 折叠态：一小段固定长度（贴边起点）；展开态：长度跟随主窗口该边
+    let span = if collapsed { (72.0 * scale).round() as i32 } else { mw - 2 * off };
+    let vspan = if collapsed { (72.0 * scale).round() as i32 } else { mh - 2 * off };
+    // 吸附到投屏窗口外侧（紧贴边缘但在窗口外面），避免被投屏窗口遮挡。
+    // 控制栏不置顶，因此其它窗口覆盖投屏窗口时控制栏也会被覆盖（符合预期）。
+    let gap = 2; // 与投屏窗口之间留 2px 缝隙
+    let (x, y, w, h) = match edge.as_str() {
+        "top" => (mx + off, my - thick - gap, span.max(thick), thick),
+        "bottom" => (mx + off, my + mh + gap, span.max(thick), thick),
+        "left" => (mx - thick - gap, my + off, thick, vspan.max(thick)),
+        "right" => (mx + mw + gap, my + off, thick, vspan.max(thick)),
+        _ => return Err("未知吸附边".into()),
+    };
+    controller.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)))
+        .map_err(|e| e.to_string())?;
+    controller.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(w as u32, h as u32)))
+        .map_err(|e| e.to_string())?;
+    Ok((x, y, w as u32, h as u32))
+}
+
 #[tauri::command]
 fn get_local_ppi(app: AppHandle) -> u32 {
     scrcpy::local_ppi(&app)
@@ -1377,6 +1436,7 @@ pub fn run() {
             save_controller_position,
             get_app_version,
             get_local_ppi,
+            snap_controller,
             open_external_url,
             check_app_update,
             download_and_install_update,

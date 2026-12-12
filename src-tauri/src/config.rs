@@ -175,6 +175,10 @@ fn default_controller_expanded() -> bool {
     true
 }
 
+fn default_controller_edge() -> String {
+    "bottom".into()
+}
+
 /// 顶层持久化结构
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -202,6 +206,15 @@ pub struct AppConfigStore {
     pub controller_expanded: bool,
     /// 悬浮遥控器当前标签页：device / window
     pub controller_tab: String,
+    /// 悬浮控制栏吸附边：bottom / top / left / right / free（默认 bottom）
+    #[serde(default = "default_controller_edge")]
+    pub controller_edge: String,
+    /// 沿吸附边的偏移（物理像素），0 表示贴边
+    #[serde(default)]
+    pub controller_edge_offset: i32,
+    /// 控制栏厚度（垂直吸附边时的宽度 / 水平吸附边时的高度），0=默认
+    #[serde(default)]
+    pub controller_bar_thickness: u32,
     /// 界面语言：auto / en / zh
     pub language: String,
     /// 界面主题：auto / light / dark
@@ -211,7 +224,7 @@ pub struct AppConfigStore {
 impl Default for AppConfigStore {
     fn default() -> Self {
         Self {
-            version: 7,
+            version: 8,
             defaults: ConfigValues::default(),
             devices: HashMap::new(),
             apps: HashMap::new(),
@@ -225,6 +238,9 @@ impl Default for AppConfigStore {
             controller_pos: None,
             controller_expanded: true,
             controller_tab: "device".into(),
+            controller_edge: default_controller_edge(),
+            controller_edge_offset: 0,
+            controller_bar_thickness: 0,
             language: "auto".into(),
             theme: "auto".into(),
         }
@@ -428,6 +444,11 @@ fn upgrade(cfg: &mut AppConfigStore) {
         }
         cfg.version = 7;
     }
+    if cfg.version < 8 {
+        // v7 悬浮遥控器是自由定位；v8 引入吸附边，默认底边，offset=0。
+        // serde(default) 已为新字段填好默认值，这里只推进版本号。
+        cfg.version = 8;
+    }
 }
 
 pub fn load(app: &AppHandle) -> AppConfigStore {
@@ -507,7 +528,7 @@ mod tests {
         upgrade(&mut cfg);
         assert_eq!(cfg.defaults.quality, "auto");
         assert_eq!(cfg.defaults.resolution, "local");
-        assert_eq!(cfg.version, 7);
+        assert_eq!(cfg.version, 8);
 
         let mut explicit = AppConfigStore::default();
         explicit.version = 2;
