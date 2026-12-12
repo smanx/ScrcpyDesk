@@ -690,6 +690,14 @@ export async function getAppVersion() {
   }
 }
 
+export async function getLocalPpi() {
+  try {
+    return await invoke('get_local_ppi')
+  } catch (_) {
+    return 0
+  }
+}
+
 export async function openExternalUrl(url) {
   return await invoke('open_external_url', { url })
 }

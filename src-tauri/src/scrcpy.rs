@@ -142,10 +142,26 @@ fn display_arg(resolution: &str, dpi: u32) -> String {
     }
 }
 
+/// 由系统缩放比例推算控制端本地 DPI（96 基准）
+pub fn local_dpi(scale_factor: f64) -> u32 {
+    (96.0 * scale_factor).round() as u32
+}
+
+/// 获取控制端主显示器的本地 PPI（供设置界面提示使用）
+pub fn local_ppi(app: &AppHandle) -> u32 {
+    app.primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| local_dpi(m.scale_factor()))
+        .filter(|v| *v > 0)
+        .unwrap_or(96)
+}
+
 /// 虚拟屏参数（纯函数，便于测试）：
-/// - resolution="default"：使用远端（被控手机）主屏的尺寸和密度
+/// - resolution="default"：使用远端（被控手机）主屏的尺寸
 /// - resolution="local"：使用本地（控制端）当前显示器的分辨率
 /// - 其他值：固定宽高
+/// - dpi：0 表示由调用方用控制端本地 PPI 替换后再传入；>0 为显式密度
 /// - flex=true：额外让虚拟屏随控制端窗口缩放（scrcpy 4.0+）
 fn extended_args_for(resolution: &str, dpi: u32, flex: bool) -> Vec<String> {
     let mut args = vec![display_arg(resolution, dpi)];
@@ -169,10 +185,13 @@ fn quality_args(quality: &str) -> Vec<String> {
 }
 
 fn extended_args(app: &AppHandle, cfg: &ConfigValues) -> Vec<String> {
-    let resolution = if cfg.resolution == "local" {
-        app.primary_monitor()
-            .ok()
-            .flatten()
+    // 自适应分辨率（flex）开启时，虚拟屏初始尺寸跟随控制端显示器；
+    // 之后 scrcpy 的 --flex-display 会让虚拟屏随窗口拖动实时改变分辨率。
+    let want_local = cfg.flex || cfg.resolution == "local";
+    let monitor = app.primary_monitor().ok().flatten();
+    let resolution = if want_local {
+        monitor
+            .as_ref()
             .map(|monitor| {
                 let size = monitor.size();
                 format!("{}x{}", size.width, size.height)
@@ -181,7 +200,18 @@ fn extended_args(app: &AppHandle, cfg: &ConfigValues) -> Vec<String> {
     } else {
         cfg.resolution.clone()
     };
-    extended_args_for(&resolution, cfg.dpi, cfg.flex)
+    // dpi=0 表示使用控制端本地 PPI，而不是远端手机密度。
+    // 96 是系统基准 DPI，scale_factor 是显示缩放比例（100%=1.0, 125%=1.25）。
+    let dpi = if cfg.dpi > 0 {
+        cfg.dpi
+    } else {
+        monitor
+            .as_ref()
+            .map(|m| local_dpi(m.scale_factor()))
+            .filter(|v| *v > 0)
+            .unwrap_or(0)
+    };
+    extended_args_for(&resolution, dpi, cfg.flex)
 }
 
 fn audio_codec_args(codec: Option<&str>) -> Vec<String> {
@@ -505,6 +535,14 @@ mod tests {
     fn audio_codec_fallback_is_encoded() {
         assert!(audio_codec_args(None).is_empty());
         assert_eq!(audio_codec_args(Some("aac")), vec!["--audio-codec", "aac"]);
+    }
+
+    #[test]
+    fn local_dpi_from_scale_factor() {
+        assert_eq!(local_dpi(1.0), 96);
+        assert_eq!(local_dpi(1.25), 120);
+        assert_eq!(local_dpi(1.5), 144);
+        assert_eq!(local_dpi(2.0), 192);
     }
 
     #[test]

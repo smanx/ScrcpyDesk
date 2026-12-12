@@ -729,3 +729,5 @@ body:has(.remote-root),
 .github-link:hover { background: var(--hover); border-color: var(--accent); }
 .github-link span:first-child { font-size: 12px; font-weight: 600; color: var(--text-strong); }
 .github-link-url { font-size: 10px; color: var(--accent); word-break: break-all; }
+/* ── 自适应分辨率开关 ── */
+.flex-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--text); }

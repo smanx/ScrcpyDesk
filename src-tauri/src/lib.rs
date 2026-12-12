@@ -1184,6 +1184,12 @@ fn get_app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
+/// 返回控制端主显示器的本地 PPI（供 PPI/DPI 配置提示）
+#[tauri::command]
+fn get_local_ppi(app: AppHandle) -> u32 {
+    scrcpy::local_ppi(&app)
+}
+
 /// 用系统默认浏览器打开外部链接
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
@@ -1370,6 +1376,7 @@ pub fn run() {
             resize_controller,
             save_controller_position,
             get_app_version,
+            get_local_ppi,
             open_external_url,
             check_app_update,
             download_and_install_update,

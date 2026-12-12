@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import { t, translateError, appLabel } from '../i18n'
-import { getEffective, saveLayer, clearLayer, currentDevice } from '../store'
+import { getEffective, saveLayer, clearLayer, currentDevice, getLocalPpi } from '../store'
 
 const props = defineProps({
   layer: { type: String, required: true },
@@ -11,6 +11,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['close'])
 const message = useMessage()
+const localPpi = ref(0)
 
 const resolutionOptions = computed(() => [
   { label: t('optionResLocal'), value: 'local' },
@@ -120,13 +121,22 @@ function onResolutionChange(value) {
   resolutionChoice.value = value
   if (value === 'device') {
     form.resolution = 'default'
-    form.flex = false
+    if (form.flex) form.flex = false // 固定设备尺寸与自适应冲突
   } else if (value === 'local') {
     form.resolution = 'local'
-    form.flex = false
+    // local 可与自适应叠加，不清 flex
   } else {
-    form.flex = false
+    if (form.flex) form.flex = false // 固定分辨率与自适应冲突
     form.resolution = value === 'custom' ? '1920x1080' : value
+  }
+}
+
+// 自适应分辨率开关：只对扩展投屏生效，开启时分辨率用控制端(本地)
+function onFlexChange(value) {
+  form.flex = value
+  if (value) {
+    form.resolution = 'local'
+    resolutionChoice.value = 'local'
   }
 }
 
@@ -144,6 +154,7 @@ const resolutionSources = computed(() => {
 })
 
 onMounted(async () => {
+  getLocalPpi().then((v) => { localPpi.value = v })
   try {
     const eff = await getEffective(props.layer === 'app' ? props.packageName : null)
     Object.assign(form, eff.values)
@@ -151,6 +162,7 @@ onMounted(async () => {
     if (form.flex == null) form.flex = false
     original.value = { ...eff.values }
     sources.value = eff.sources
+    if (form.flex) form.resolution = 'local' // 自适应分辨率始终跟控制端
     if (form.resolution === 'local') {
       resolutionChoice.value = 'local'
     } else if (form.resolution === 'default' || !form.resolution) {
@@ -236,6 +248,11 @@ async function clear() {
             <span class="unit">{{ t('pixels') }}</span>
           </div>
           <span class="row-hint">{{ t('resolutionHint') }}</span>
+          <div class="flex-switch-row">
+            <span>{{ t('flexResolution') }}</span>
+            <n-switch :value="!!form.flex" size="small" @update:value="onFlexChange" />
+          </div>
+          <span class="row-hint">{{ t('flexResolutionHint') }}</span>
         </div>
       </div>
 
@@ -246,7 +263,7 @@ async function clear() {
         </div>
         <div class="config-control">
           <n-input-number v-model:value="form.dpi" :min="0" :max="640" :step="10" size="small" class="control-select" placeholder="0" />
-          <span class="row-hint">{{ t('ppiHint') }}</span>
+          <span class="row-hint">{{ t('ppiHint', { ppi: localPpi }) }}</span>
         </div>
       </div>
 
