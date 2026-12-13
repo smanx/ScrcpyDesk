@@ -42,6 +42,22 @@ pub struct ConfigValues {
     pub prefer_text: bool,
     /// 输入法显示策略：local（投屏窗口）/ fallback / hide
     pub ime_policy: String,
+
+    // ── 连接后操作（ADB 执行）──
+    /// 连接后统一延迟（毫秒）
+    pub after_connect_delay: u64,
+    /// 连接后屏幕操作：none / on（亮屏）/ off（熄屏），on/off 互斥
+    pub after_connect_screen: String,
+    /// 连接后锁屏操作：none / lock（锁屏）/ unlock（解锁），互斥
+    pub after_connect_lock: String,
+
+    // ── 断开时操作（ADB 执行）──
+    /// 断开时统一延迟（毫秒）
+    pub disconnect_delay: u64,
+    /// 断开时屏幕操作：none / on / off，互斥
+    pub disconnect_screen: String,
+    /// 断开时锁屏操作：none / lock / unlock，互斥
+    pub disconnect_lock: String,
 }
 
 impl Default for ConfigValues {
@@ -67,6 +83,12 @@ impl Default for ConfigValues {
             keyboard_mode: "sdk".into(),
             prefer_text: true,
             ime_policy: "local".into(),
+            after_connect_delay: 0,
+            after_connect_screen: "none".into(),
+            after_connect_lock: "none".into(),
+            disconnect_delay: 0,
+            disconnect_screen: "none".into(),
+            disconnect_lock: "none".into(),
         }
     }
 }
@@ -115,6 +137,18 @@ pub struct ConfigPatch {
     pub prefer_text: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ime_policy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_connect_delay: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_connect_screen: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_connect_lock: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disconnect_delay: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disconnect_screen: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disconnect_lock: Option<String>,
 }
 
 impl ConfigPatch {
@@ -144,6 +178,12 @@ impl ConfigPatch {
         if let Some(v) = &self.ime_policy {
             if !v.is_empty() { values.ime_policy = v.clone(); sources.insert("ime_policy".into(), source.into()); }
         }
+        if let Some(v) = self.after_connect_delay { values.after_connect_delay = v; sources.insert("after_connect_delay".into(), source.into()); }
+        if let Some(v) = &self.after_connect_screen { values.after_connect_screen = v.clone(); sources.insert("after_connect_screen".into(), source.into()); }
+        if let Some(v) = &self.after_connect_lock { values.after_connect_lock = v.clone(); sources.insert("after_connect_lock".into(), source.into()); }
+        if let Some(v) = self.disconnect_delay { values.disconnect_delay = v; sources.insert("disconnect_delay".into(), source.into()); }
+        if let Some(v) = &self.disconnect_screen { values.disconnect_screen = v.clone(); sources.insert("disconnect_screen".into(), source.into()); }
+        if let Some(v) = &self.disconnect_lock { values.disconnect_lock = v.clone(); sources.insert("disconnect_lock".into(), source.into()); }
     }
 
     /// 合并另一层的覆盖（同字段以新值为准）
@@ -168,6 +208,12 @@ impl ConfigPatch {
         if other.keyboard_mode.is_some() { self.keyboard_mode = other.keyboard_mode.clone(); }
         if other.prefer_text.is_some() { self.prefer_text = other.prefer_text; }
         if other.ime_policy.is_some() { self.ime_policy = other.ime_policy.clone(); }
+        if other.after_connect_delay.is_some() { self.after_connect_delay = other.after_connect_delay; }
+        if other.after_connect_screen.is_some() { self.after_connect_screen = other.after_connect_screen.clone(); }
+        if other.after_connect_lock.is_some() { self.after_connect_lock = other.after_connect_lock.clone(); }
+        if other.disconnect_delay.is_some() { self.disconnect_delay = other.disconnect_delay; }
+        if other.disconnect_screen.is_some() { self.disconnect_screen = other.disconnect_screen.clone(); }
+        if other.disconnect_lock.is_some() { self.disconnect_lock = other.disconnect_lock.clone(); }
     }
 }
 
@@ -224,7 +270,7 @@ pub struct AppConfigStore {
 impl Default for AppConfigStore {
     fn default() -> Self {
         Self {
-            version: 8,
+            version: 9,
             defaults: ConfigValues::default(),
             devices: HashMap::new(),
             apps: HashMap::new(),
@@ -257,7 +303,7 @@ pub struct EffectiveConfig {
 pub fn resolve(cfg: &AppConfigStore, serial: &str, package: Option<&str>) -> EffectiveConfig {
     let mut values = cfg.defaults.clone();
     let mut sources = HashMap::new();
-    for key in ["audio_mode", "quality", "resolution", "flex", "dpi", "bitrate", "fullscreen", "record", "stay_awake", "wake_mode", "screen_off", "disconnect_action", "lock_on_close", "restore_backlight", "auto_reconnect", "hide_app_on_close", "clipboard_sync", "keyboard_mode", "prefer_text", "ime_policy"] {
+    for key in ["audio_mode", "quality", "resolution", "flex", "dpi", "bitrate", "fullscreen", "record", "stay_awake", "wake_mode", "screen_off", "disconnect_action", "lock_on_close", "restore_backlight", "auto_reconnect", "hide_app_on_close", "clipboard_sync", "keyboard_mode", "prefer_text", "ime_policy", "after_connect_delay", "after_connect_screen", "after_connect_lock", "disconnect_delay", "disconnect_screen", "disconnect_lock"] {
         sources.insert(key.to_string(), "default".to_string());
     }
     if let Some(patch) = cfg.devices.get(serial) {
@@ -332,6 +378,7 @@ fn migrate(value: &Value) -> AppConfigStore {
         keyboard_mode: get_str(value, "keyboard_mode", "sdk"),
         prefer_text: get_bool(value, "prefer_text", true),
         ime_policy: get_str(value, "ime_policy", "local"),
+        ..Default::default()
     };
     cfg
 }
@@ -449,6 +496,41 @@ fn upgrade(cfg: &mut AppConfigStore) {
         // serde(default) 已为新字段填好默认值，这里只推进版本号。
         cfg.version = 8;
     }
+    if cfg.version < 9 {
+        // v9：断开时操作由单一 disconnect_action 改为 disconnect_screen + disconnect_lock。
+        // 迁移旧值：screen_off -> off, restore_backlight -> on, none -> none。
+        // 只对仍为默认（none）的新字段做迁移，避免覆盖用户已设置的值。
+        fn migrate_screen(action: &str) -> String {
+            match action {
+                "screen_off" => "off".into(),
+                "restore_backlight" => "on".into(),
+                _ => "none".into(),
+            }
+        }
+        let migrated = migrate_screen(&cfg.defaults.disconnect_action);
+        if cfg.defaults.disconnect_screen == "none" && migrated != "none" {
+            cfg.defaults.disconnect_screen = migrated;
+        }
+        for patch in cfg.devices.values_mut() {
+            if patch.disconnect_screen.is_none() {
+                if let Some(action) = &patch.disconnect_action {
+                    let m = migrate_screen(action);
+                    if m != "none" { patch.disconnect_screen = Some(m); }
+                }
+            }
+        }
+        for apps in cfg.apps.values_mut() {
+            for patch in apps.values_mut() {
+                if patch.disconnect_screen.is_none() {
+                    if let Some(action) = &patch.disconnect_action {
+                        let m = migrate_screen(action);
+                        if m != "none" { patch.disconnect_screen = Some(m); }
+                    }
+                }
+            }
+        }
+        cfg.version = 9;
+    }
 }
 
 pub fn load(app: &AppHandle) -> AppConfigStore {
@@ -528,13 +610,29 @@ mod tests {
         upgrade(&mut cfg);
         assert_eq!(cfg.defaults.quality, "auto");
         assert_eq!(cfg.defaults.resolution, "local");
-        assert_eq!(cfg.version, 8);
+        assert_eq!(cfg.version, 9);
 
         let mut explicit = AppConfigStore::default();
         explicit.version = 2;
         explicit.defaults.quality = "medium".into();
         upgrade(&mut explicit);
         assert_eq!(explicit.defaults.quality, "medium");
+    }
+
+    #[test]
+    fn v9_migrates_disconnect_action_to_screen() {
+        let mut cfg = AppConfigStore::default();
+        cfg.version = 8;
+        cfg.defaults.disconnect_action = "screen_off".into();
+        upgrade(&mut cfg);
+        assert_eq!(cfg.version, 9);
+        assert_eq!(cfg.defaults.disconnect_screen, "off");
+
+        let mut cfg2 = AppConfigStore::default();
+        cfg2.version = 8;
+        cfg2.defaults.disconnect_action = "restore_backlight".into();
+        upgrade(&mut cfg2);
+        assert_eq!(cfg2.defaults.disconnect_screen, "on");
     }
 
     #[test]

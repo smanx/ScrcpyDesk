@@ -579,6 +579,79 @@ pub fn power_state(adb: &Path, serial: &str) -> String {
     format!("{} | {}", wake, screen)
 }
 
+/// 屏幕背光是否点亮（基于 display 的 mScreenState / Display State）。
+/// 比 mWakefulness 更准确：存在 "Awake 但 Display OFF" 的状态。
+pub fn display_is_on(adb: &Path, serial: &str) -> bool {
+    let out = run_output(adb, &["-s", serial, "shell", "dumpsys", "display"]);
+    // 只看内置屏（mScreenState 或 Display State），ON 表示亮屏
+    for line in out.lines() {
+        if line.contains("mScreenState=") {
+            return line.contains("ON") && !line.contains("OFF");
+        }
+    }
+    out.contains("Display State=ON") && !out.contains("Display State=OFF")
+}
+
+/// 设备是否处于锁屏状态（基于 keyguard 的 deviceLocked）。
+/// 无密码规则：锁屏=按电源键熄屏，解锁=按电源键亮屏（亮屏即解锁）。
+pub fn device_is_locked(adb: &Path, serial: &str) -> bool {
+    let out = run_output(adb, &["-s", serial, "shell", "dumpsys", "trust"]);
+    for line in out.lines() {
+        if line.contains("deviceLocked=") {
+            return line.contains("true");
+        }
+    }
+    // 取不到 keyguard 状态时，退化为：屏幕熄灭视为已锁屏
+    !display_is_on(adb, serial)
+}
+
+/// 按电源键（keyevent 26），无密码规则下用于锁屏/解锁切换
+fn press_power(adb: &Path, serial: &str) {
+    let _ = run_output(adb, &["-s", serial, "shell", "input", "keyevent", "26"]);
+}
+
+/// 亮屏（幂等）：已亮则跳过
+pub fn ensure_screen_on(adb: &Path, serial: &str) -> Result<String, String> {
+    if display_is_on(adb, serial) {
+        return Ok("already on".into());
+    }
+    press_power(adb, serial);
+    Ok("screen on".into())
+}
+
+/// 熄屏（幂等）：已灭则跳过
+pub fn ensure_screen_off(adb: &Path, serial: &str) -> Result<String, String> {
+    if !display_is_on(adb, serial) {
+        return Ok("already off".into());
+    }
+    press_power(adb, serial);
+    Ok("screen off".into())
+}
+
+/// 锁屏（幂等）：已锁则跳过；未锁则按电源键熄屏触发锁屏
+pub fn ensure_locked(adb: &Path, serial: &str) -> Result<String, String> {
+    if device_is_locked(adb, serial) {
+        return Ok("already locked".into());
+    }
+    press_power(adb, serial);
+    Ok("locked".into())
+}
+
+/// 解锁（幂等，无密码规则）：已解锁（屏幕已亮）则跳过；否则按电源键亮屏
+pub fn ensure_unlocked(adb: &Path, serial: &str) -> Result<String, String> {
+    if display_is_on(adb, serial) && !device_is_locked(adb, serial) {
+        return Ok("already unlocked".into());
+    }
+    if !display_is_on(adb, serial) {
+        press_power(adb, serial); // 亮屏；无密码则直接解锁
+        Ok("unlocked by power on".into())
+    } else {
+        // 屏幕亮但 keyguard 仍锁（有密码）：无密码规则下无法自动解锁，按电源键尝试
+        press_power(adb, serial);
+        Ok("unlock attempted".into())
+    }
+}
+
 /// 会话结束后清掉被移到主屏的应用，避免它出现在手机屏幕上
 pub fn force_stop_app(adb: &Path, serial: &str, package: &str) -> Result<(), String> {
     let output = run_output(adb, &["-s", serial, "shell", "am", "force-stop", package]);

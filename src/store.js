@@ -262,6 +262,12 @@ export async function startCast(overrides = {}) {
     const session = await invoke('start_cast', { req })
     state.sessions = [session, ...state.sessions]
     try { await invoke('show_controller') } catch (_) { /* 忽略 */ }
+    // 连接成功后触发「连接后操作」（延迟 + 屏幕/锁屏，后端幂等执行），不阻塞 UI
+    invoke('apply_after_connect_actions', { serial: req.serial, package: req.app || null })
+      .then((results) => {
+        for (const r of results || []) logCastEvent(`afterConnect: ${r}`)
+      })
+      .catch((e) => { logCastEvent(`afterConnect: error=${String(e)}`) })
     notify({ type: 'success', text: t('toastStarted') })
     if (session.notice === 'audio_aac') {
       notify({ type: 'info', text: t('audioFallback') })
@@ -371,31 +377,12 @@ async function lockIfLastSession(serial, packageName = null) {
       await logCastEvent(`lockCheck: skip (other session on device) serial=${serial}`)
       return
     }
-    const effective = await invoke('get_effective_config', { serial, package: packageName })
-    const action = effective.values.disconnect_action || 'none'
-    await logCastEvent(`disconnectAction: serial=${serial} action=${action}`)
-    if (action === 'none') {
-      await logCastEvent('disconnectAction: none, do nothing')
-      return
-    }
-    // 等 scrcpy CleanUp 完成、屏幕状态稳定后再做幂等操作
+    // 等 scrcpy CleanUp 完成、屏幕状态稳定后再做操作
     const stable = await waitStablePower(serial)
     await logCastEvent(`disconnectAction: stable power=${stable}`)
-    if (action === 'screen_off') {
-      if (isPowerOn(stable)) {
-        await logCastEvent('disconnectAction: screen off')
-        await invoke('set_screen_off_cmd', { serial })
-      } else {
-        await logCastEvent('disconnectAction: already off, skip')
-      }
-    } else if (action === 'restore_backlight') {
-      if (!isPowerOn(stable)) {
-        await logCastEvent('disconnectAction: restore backlight')
-        await invoke('set_screen_on', { serial })
-      } else {
-        await logCastEvent('disconnectAction: already on, skip')
-      }
-    }
+    // 新逻辑：断开时操作由后端按配置执行（延迟 + 屏幕/锁屏，均幂等）
+    const results = await invoke('apply_disconnect_actions', { serial, package: packageName })
+    for (const r of results || []) await logCastEvent(`disconnectAction: ${r}`)
   } catch (e) {
     await logCastEvent(`disconnectAction: error=${String(e)}`)
   }

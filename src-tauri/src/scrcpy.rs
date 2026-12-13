@@ -221,6 +221,17 @@ fn audio_codec_args(codec: Option<&str>) -> Vec<String> {
     }
 }
 
+/// 唤醒策略参数：对所有投屏模式（镜像 + 扩展）生效。
+/// keep_active 用 --keep-active 模拟用户活动保持亮屏（官方推荐，不改全局设置）；
+/// stay_awake 用 --stay-awake 仅在插电时保持唤醒；其余不设置。
+fn wake_args(wake_mode: &str) -> Vec<String> {
+    match wake_mode {
+        "keep_active" => vec!["--keep-active".into()],
+        "stay_awake" => vec!["--stay-awake".into()],
+        _ => Vec::new(),
+    }
+}
+
 fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_codec: Option<&str>) -> Vec<String> {
     let mut args = vec!["-s".to_string(), req.serial.clone()];
 
@@ -281,6 +292,10 @@ fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_code
         args.push("--power-off-on-close".into());
     }
 
+    // 唤醒策略：对镜像 + 扩展投屏都生效——之前误放在 extended 分支内，
+    // 导致镜像投屏拿不到 --keep-active，设备休眠后视频流中断、画面变黑。
+    args.extend(wake_args(&cfg.wake_mode));
+
     if req.mode == "extended" {
         args.extend(extended_args(app, cfg));
         // 输入法显示策略：local 让输入法弹在投屏窗口而非手机屏幕（仅副屏支持）
@@ -290,12 +305,6 @@ fn build_args(app: &AppHandle, req: &CastRequest, cfg: &ConfigValues, audio_code
         // 不勾选时才加 --no-vd-destroy-content 把应用移回主屏继续显示。
         if !cfg.hide_app_on_close {
             args.push("--no-vd-destroy-content".into());
-        }
-        // 唤醒策略：keep-active（官方推荐，不改全局设置）/ stay-awake / 不设置
-        match cfg.wake_mode.as_str() {
-            "keep_active" => args.push("--keep-active".into()),
-            "stay_awake" => args.push("--stay-awake".into()),
-            _ => {}
         }
         if let Some(pkg) = &req.app {
             if !pkg.trim().is_empty() {
@@ -543,6 +552,16 @@ mod tests {
         assert_eq!(local_dpi(1.25), 120);
         assert_eq!(local_dpi(1.5), 144);
         assert_eq!(local_dpi(2.0), 192);
+    }
+
+    #[test]
+    fn wake_args_apply_to_all_modes() {
+        // 唤醒参数由 wake_args 独立生成，build_args 在模式分支之外调用，
+        // 因此镜像投屏（mirror）同样能拿到 --keep-active，不会因休眠断流。
+        assert_eq!(wake_args("keep_active"), vec!["--keep-active"]);
+        assert_eq!(wake_args("stay_awake"), vec!["--stay-awake"]);
+        assert!(wake_args("none").is_empty());
+        assert!(wake_args("").is_empty());
     }
 
     #[test]

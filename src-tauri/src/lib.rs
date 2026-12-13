@@ -560,6 +560,100 @@ async fn list_apps(app: AppHandle, serial: String, state: State<'_, AppState>) -
     .await?
 }
 
+/// 执行一组屏幕/锁屏操作（连接后 / 断开时通用）
+/// screen: none/on/off；lock: none/lock/unlock；二者互斥由配置层保证（单选）。
+/// 每个操作都带状态判断（幂等），delay 为执行前统一延迟（毫秒）。
+fn run_screen_lock_actions(
+    adb: &std::path::Path,
+    serial: &str,
+    delay_ms: u64,
+    screen: &str,
+    lock: &str,
+    tag: &str,
+) -> Vec<String> {
+    use std::time::Duration;
+    let mut results = Vec::new();
+    if delay_ms > 0 {
+        std::thread::sleep(Duration::from_millis(delay_ms.min(60000)));
+    }
+    match screen {
+        "on" => match adb::ensure_screen_on(adb, serial) {
+            Ok(r) => results.push(format!("{} screen on: {}", tag, r)),
+            Err(e) => results.push(format!("{} screen on failed: {}", tag, e)),
+        },
+        "off" => match adb::ensure_screen_off(adb, serial) {
+            Ok(r) => results.push(format!("{} screen off: {}", tag, r)),
+            Err(e) => results.push(format!("{} screen off failed: {}", tag, e)),
+        },
+        _ => {}
+    }
+    match lock {
+        "lock" => match adb::ensure_locked(adb, serial) {
+            Ok(r) => results.push(format!("{} lock: {}", tag, r)),
+            Err(e) => results.push(format!("{} lock failed: {}", tag, e)),
+        },
+        "unlock" => match adb::ensure_unlocked(adb, serial) {
+            Ok(r) => results.push(format!("{} unlock: {}", tag, r)),
+            Err(e) => results.push(format!("{} unlock failed: {}", tag, e)),
+        },
+        _ => {}
+    }
+    results
+}
+
+/// 连接后操作命令：读生效配置，执行延迟 + 屏幕/锁屏操作
+/// 由前端在 start_cast 返回成功后调用，不阻塞连接命令本身。
+#[tauri::command]
+async fn apply_after_connect_actions(
+    serial: String,
+    package: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let (adb_path, eff) = {
+            let cfg = config.lock().unwrap();
+            let eff = config::resolve(&cfg, &serial, package.as_deref());
+            (adb::resolve(&app, "adb", &cfg.adb_path), eff)
+        };
+        if adb_path.as_os_str().is_empty() {
+            return Ok(vec![]);
+        }
+        let v = &eff.values;
+        Ok(run_screen_lock_actions(
+            &adb_path, &serial, v.after_connect_delay,
+            &v.after_connect_screen, &v.after_connect_lock, "after-connect",
+        ))
+    }).await?
+}
+
+/// 断开时操作命令：读生效配置，执行延迟 + 屏幕/锁屏操作
+#[tauri::command]
+async fn apply_disconnect_actions(
+    serial: String,
+    package: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let (adb_path, eff) = {
+            let cfg = config.lock().unwrap();
+            let eff = config::resolve(&cfg, &serial, package.as_deref());
+            (adb::resolve(&app, "adb", &cfg.adb_path), eff)
+        };
+        if adb_path.as_os_str().is_empty() {
+            return Ok(vec![]);
+        }
+        let v = &eff.values;
+        Ok(run_screen_lock_actions(
+            &adb_path, &serial, v.disconnect_delay,
+            &v.disconnect_screen, &v.disconnect_lock, "disconnect",
+        ))
+    }).await?
+}
+
 pub(crate) async fn start_cast_inner(
     app: AppHandle,
     req: CastRequest,
@@ -1403,6 +1497,8 @@ pub fn run() {
             lock_device,
             set_screen_on,
             set_screen_off_cmd,
+            apply_after_connect_actions,
+            apply_disconnect_actions,
             focus_session,
             force_stop_app,
             log_cast_event,

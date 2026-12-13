@@ -49,33 +49,67 @@ const imeOptions = computed(() => [
   { label: t('imeFallback'), value: 'fallback' },
   { label: t('imeHide'), value: 'hide' },
 ])
-const disconnectActionOptions = computed(() => [
-  { label: t('disactNone'), value: 'none' },
-  { label: t('disactScreenOff'), value: 'screen_off' },
-  { label: t('disactRestore'), value: 'restore_backlight' },
+// 屏幕操作：none/on/off（on/off 互斥，单选保证）
+const screenActionOptions = computed(() => [
+  { label: t('actNone'), value: 'none' },
+  { label: t('screenOn'), value: 'on' },
+  { label: t('screenOff'), value: 'off' },
+])
+// 锁屏操作：none/lock/unlock（互斥，单选保证）
+const lockActionOptions = computed(() => [
+  { label: t('actNone'), value: 'none' },
+  { label: t('lockDevice'), value: 'lock' },
+  { label: t('unlockDevice'), value: 'unlock' },
 ])
 
-// 注意：模板不会自动展开普通对象里的 ref，所以选项必须在 computed 里取 .value
-const fields = computed(() => [
-  { key: 'audio_mode', labelKey: 'sound', type: 'select', options: audioOptions.value },
-  { key: 'quality', labelKey: 'quality', type: 'select', options: qualityOptions.value },
-  { key: 'bitrate', labelKey: 'bitrate', type: 'slider' },
-  { key: 'fullscreen', labelKey: 'fullscreen', type: 'switch' },
-  { key: 'record', labelKey: 'record', type: 'switch' },
-  { key: 'wake_mode', labelKey: 'wakeMode', type: 'select', options: wakeOptions.value },
-  { key: 'clipboard_sync', labelKey: 'clipboardSync', type: 'switch', hintKey: 'clipboardSyncHint' },
-  { key: 'keyboard_mode', labelKey: 'keyboardMode', type: 'select', options: keyboardOptions.value, hintKey: 'keyboardModeHint' },
-  { key: 'prefer_text', labelKey: 'preferText', type: 'switch', hintKey: 'preferTextHint' },
-  { key: 'ime_policy', labelKey: 'imePolicy', type: 'select', options: imeOptions.value, hintKey: 'imePolicyHint' },
-  { key: 'screen_off', labelKey: 'screenOff', type: 'switch' },
-  { key: 'hide_app_on_close', labelKey: 'hideAppOnClose', type: 'switch', hintKey: 'hideAppOnCloseHint' },
-  { key: 'disconnect_section', labelKey: 'disconnectActions', type: 'section' },
-  { key: 'disconnect_action', labelKey: 'disconnectAction', type: 'select', options: disconnectActionOptions.value, hintKey: 'disconnectActionHint' },
-  { key: 'auto_reconnect', labelKey: 'autoReconnect', type: 'switch', hintKey: 'autoReconnectHint' },
+// 四个区块，每块可折叠；resolution/dpi 特殊块归入 connect 组
+const collapsed = reactive({ connect: false, after: false, runtime: false, disconnect: false })
+const groups = computed(() => [
+  {
+    id: 'connect', labelKey: 'sectionConnect',
+    fields: [
+      { key: 'special_resolution' }, // 模板里渲染分辨率/DPI/自适应块
+      { key: 'audio_mode', labelKey: 'sound', type: 'select', options: audioOptions.value },
+      { key: 'quality', labelKey: 'quality', type: 'select', options: qualityOptions.value },
+      { key: 'bitrate', labelKey: 'bitrate', type: 'slider' },
+      { key: 'fullscreen', labelKey: 'fullscreen', type: 'switch' },
+      { key: 'record', labelKey: 'record', type: 'switch' },
+      { key: 'wake_mode', labelKey: 'wakeMode', type: 'select', options: wakeOptions.value },
+      { key: 'screen_off', labelKey: 'screenOff', type: 'switch' },
+      { key: 'clipboard_sync', labelKey: 'clipboardSync', type: 'switch', hintKey: 'clipboardSyncHint' },
+      { key: 'keyboard_mode', labelKey: 'keyboardMode', type: 'select', options: keyboardOptions.value, hintKey: 'keyboardModeHint' },
+      { key: 'prefer_text', labelKey: 'preferText', type: 'switch', hintKey: 'preferTextHint' },
+      { key: 'ime_policy', labelKey: 'imePolicy', type: 'select', options: imeOptions.value, hintKey: 'imePolicyHint' },
+    ],
+  },
+  {
+    id: 'after', labelKey: 'sectionAfterConnect',
+    fields: [
+      { key: 'after_connect_delay', labelKey: 'actionDelay', type: 'number', hintKey: 'actionDelayHint' },
+      { key: 'after_connect_screen', labelKey: 'screenAction', type: 'select', options: screenActionOptions.value },
+      { key: 'after_connect_lock', labelKey: 'lockAction', type: 'select', options: lockActionOptions.value },
+    ],
+  },
+  {
+    id: 'runtime', labelKey: 'sectionRuntime', hintKey: 'sectionRuntimeHint',
+    fields: [],
+  },
+  {
+    id: 'disconnect', labelKey: 'sectionDisconnect',
+    fields: [
+      { key: 'disconnect_delay', labelKey: 'actionDelay', type: 'number', hintKey: 'actionDelayHint' },
+      { key: 'disconnect_screen', labelKey: 'screenAction', type: 'select', options: screenActionOptions.value },
+      { key: 'disconnect_lock', labelKey: 'lockAction', type: 'select', options: lockActionOptions.value },
+      { key: 'hide_app_on_close', labelKey: 'hideAppOnClose', type: 'switch', hintKey: 'hideAppOnCloseHint' },
+      { key: 'auto_reconnect', labelKey: 'autoReconnect', type: 'switch', hintKey: 'autoReconnectHint' },
+    ],
+  },
 ])
 const trackedKeys = [
   'audio_mode', 'quality', 'bitrate', 'fullscreen', 'record',
-  'wake_mode', 'clipboard_sync', 'keyboard_mode', 'prefer_text', 'ime_policy', 'screen_off', 'disconnect_action',
+  'wake_mode', 'clipboard_sync', 'keyboard_mode', 'prefer_text', 'ime_policy', 'screen_off',
+  'after_connect_delay', 'after_connect_screen', 'after_connect_lock',
+  'disconnect_delay', 'disconnect_screen', 'disconnect_lock',
   'auto_reconnect', 'hide_app_on_close', 'resolution', 'flex', 'dpi',
 ]
 
@@ -226,62 +260,68 @@ async function clear() {
         <span class="legend-hint">{{ t('legendHint') }}</span>
       </div>
 
-      <div class="config-row">
-        <div class="config-label">
-          {{ t('resolution') }}
-          <template v-if="layer !== 'default'">
-            <span v-for="source in resolutionSources" :key="source.layer" class="source-badge" :style="{ color: source.color }">● {{ source.text }}</span>
+      <div v-for="group in groups" :key="group.id" class="config-group">
+        <div class="config-section-head" @click="collapsed[group.id] = !collapsed[group.id]">
+          <span class="collapse-arrow">{{ collapsed[group.id] ? '▶' : '▼' }}</span>
+          <span class="config-section-title">{{ t(group.labelKey) }}</span>
+        </div>
+        <div v-if="!collapsed[group.id]" class="config-group-body">
+          <div v-if="group.hintKey" class="section-hint">{{ t(group.hintKey) }}</div>
+
+          <template v-for="field in group.fields" :key="field.key">
+            <!-- 分辨率 / DPI / 自适应 特殊块 -->
+            <template v-if="field.key === 'special_resolution'">
+              <div class="config-row">
+                <div class="config-label">
+                  {{ t('resolution') }}
+                  <template v-if="layer !== 'default'">
+                    <span v-for="source in resolutionSources" :key="source.layer" class="source-badge" :style="{ color: source.color }">● {{ source.text }}</span>
+                  </template>
+                </div>
+                <div class="config-control">
+                  <n-select :value="resolutionChoice" :options="resolutionOptions" size="small" class="control-select" @update:value="onResolutionChange" />
+                  <div v-if="isCustomResolution" class="custom-resolution">
+                    <n-input-number v-model:value="width" :min="1" :max="4096" size="tiny" :placeholder="t('width')" class="size-input" />
+                    <span>×</span>
+                    <n-input-number v-model:value="height" :min="1" :max="4096" size="tiny" :placeholder="t('height')" class="size-input" />
+                    <span class="unit">{{ t('pixels') }}</span>
+                  </div>
+                  <span class="row-hint">{{ t('resolutionHint') }}</span>
+                  <div class="flex-switch-row">
+                    <span>{{ t('flexResolution') }}</span>
+                    <n-switch :value="!!form.flex" size="small" @update:value="onFlexChange" />
+                  </div>
+                  <span class="row-hint">{{ t('flexResolutionHint') }}</span>
+                </div>
+              </div>
+              <div class="config-row">
+                <div class="config-label">
+                  {{ t('ppi') }}
+                  <span v-if="layer !== 'default'" class="source-badge" :style="{ color: sourceColor('dpi') }">● {{ sourceText('dpi') }}</span>
+                </div>
+                <div class="config-control">
+                  <n-input-number v-model:value="form.dpi" :min="0" :max="640" :step="10" size="small" class="control-select" placeholder="0" />
+                  <span class="row-hint">{{ t('ppiHint', { ppi: localPpi }) }}</span>
+                </div>
+              </div>
+            </template>
+
+            <div v-else class="config-row">
+              <div class="config-label">
+                {{ t(field.labelKey) }}
+                <span v-if="layer !== 'default'" class="source-badge" :style="{ color: sourceColor(field.key) }">● {{ sourceText(field.key) }}</span>
+              </div>
+              <div class="config-control">
+                <n-select v-if="field.type === 'select'" v-model:value="form[field.key]" :options="field.options" size="small" class="control-select" />
+                <n-slider v-else-if="field.type === 'slider'" v-model:value="form[field.key]" :min="2" :max="100" :step="1" class="control-slider" />
+                <n-input-number v-else-if="field.type === 'number'" v-model:value="form[field.key]" :min="0" :max="600000" :step="500" size="small" class="control-select" />
+                <n-switch v-else v-model:value="form[field.key]" class="switch-control" />
+                <span v-if="field.hintKey" class="row-hint">{{ t(field.hintKey) }}</span>
+              </div>
+            </div>
           </template>
         </div>
-        <div class="config-control">
-          <n-select
-            :value="resolutionChoice"
-            :options="resolutionOptions"
-            size="small"
-            class="control-select"
-            @update:value="onResolutionChange"
-          />
-          <div v-if="isCustomResolution" class="custom-resolution">
-            <n-input-number v-model:value="width" :min="1" :max="4096" size="tiny" :placeholder="t('width')" class="size-input" />
-            <span>×</span>
-            <n-input-number v-model:value="height" :min="1" :max="4096" size="tiny" :placeholder="t('height')" class="size-input" />
-            <span class="unit">{{ t('pixels') }}</span>
-          </div>
-          <span class="row-hint">{{ t('resolutionHint') }}</span>
-          <div class="flex-switch-row">
-            <span>{{ t('flexResolution') }}</span>
-            <n-switch :value="!!form.flex" size="small" @update:value="onFlexChange" />
-          </div>
-          <span class="row-hint">{{ t('flexResolutionHint') }}</span>
-        </div>
       </div>
-
-      <div class="config-row">
-        <div class="config-label">
-          {{ t('ppi') }}
-          <span v-if="layer !== 'default'" class="source-badge" :style="{ color: sourceColor('dpi') }">● {{ sourceText('dpi') }}</span>
-        </div>
-        <div class="config-control">
-          <n-input-number v-model:value="form.dpi" :min="0" :max="640" :step="10" size="small" class="control-select" placeholder="0" />
-          <span class="row-hint">{{ t('ppiHint', { ppi: localPpi }) }}</span>
-        </div>
-      </div>
-
-      <template v-for="field in fields" :key="field.key">
-        <div v-if="field.type === 'section'" class="config-section-title">{{ t(field.labelKey) }}</div>
-        <div v-else class="config-row">
-          <div class="config-label">
-            {{ t(field.labelKey) }}
-            <span v-if="layer !== 'default'" class="source-badge" :style="{ color: sourceColor(field.key) }">● {{ sourceText(field.key) }}</span>
-          </div>
-          <div class="config-control">
-            <n-select v-if="field.type === 'select'" v-model:value="form[field.key]" :options="field.options" size="small" class="control-select" />
-            <n-slider v-else-if="field.type === 'slider'" v-model:value="form[field.key]" :min="2" :max="100" :step="1" class="control-slider" />
-            <n-switch v-else v-model:value="form[field.key]" class="switch-control" />
-            <span v-if="field.hintKey" class="row-hint">{{ t(field.hintKey) }}</span>
-          </div>
-        </div>
-      </template>
 
       <div class="note-box">{{ t('qualityNote') }}</div>
     </div>

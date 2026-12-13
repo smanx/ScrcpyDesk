@@ -710,3 +710,12 @@ body:has(.remote-root),
 /* 控制栏按钮铺满条：竖条时按钮宽度自适应 */
 .remote-root.vertical .remote-scroll { flex-direction: column; }
 .remote-root.vertical .remote-tile { width: 100%; height: 44px; flex-direction: row; gap: 5px; justify-content: flex-start; padding: 0 8px; }
+/* ── 配置区块折叠 ── */
+.config-group { border: 1px solid var(--border-soft); border-radius: 10px; margin-bottom: 10px; overflow: hidden; }
+.config-section-head { display: flex; align-items: center; gap: 6px; padding: 9px 12px; cursor: pointer; background: var(--surface-soft); user-select: none; }
+.config-section-head:hover { background: var(--hover); }
+.config-section-title { font-size: 12px; font-weight: 700; color: var(--accent); }
+.config-section-head .config-section-title { margin: 0; }
+.section-hint { font-size: 10px; color: var(--faint); margin-bottom: 8px; line-height: 1.5; }
+.collapse-arrow { font-size: 9px; color: var(--faint); flex: none; width: 10px; }
+.config-group-body { padding: 10px 12px; }
