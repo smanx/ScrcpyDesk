@@ -180,6 +180,58 @@ fn toggle_star(
     Ok(stars)
 }
 
+/// 记录最近运行的应用：同一设备下去重、最新置顶，最多保留 30 个。
+#[tauri::command]
+fn record_recent_app(
+    app: AppHandle,
+    serial: String,
+    package: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    const MAX_RECENT: usize = 30;
+    if package.trim().is_empty() {
+        return Ok(state.config.lock().unwrap().recent_apps.get(&serial).cloned().unwrap_or_default());
+    }
+    let mut cfg = state.config.lock().unwrap();
+    let list = cfg.recent_apps.entry(serial).or_default();
+    list.retain(|p| p != &package);
+    list.insert(0, package);
+    if list.len() > MAX_RECENT {
+        list.truncate(MAX_RECENT);
+    }
+    let result = list.clone();
+    config::save(&app, &cfg)?;
+    Ok(result)
+}
+
+/// 从最近运行列表中移除单个应用。
+#[tauri::command]
+fn remove_recent_app(
+    app: AppHandle,
+    serial: String,
+    package: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let mut cfg = state.config.lock().unwrap();
+    let list = cfg.recent_apps.entry(serial).or_default();
+    list.retain(|p| p != &package);
+    let result = list.clone();
+    config::save(&app, &cfg)?;
+    Ok(result)
+}
+
+/// 清空指定设备的最近运行列表。
+#[tauri::command]
+fn clear_recent_apps(
+    app: AppHandle,
+    serial: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.recent_apps.remove(&serial);
+    config::save(&app, &cfg)
+}
+
 #[tauri::command]
 async fn get_binary_info(app: AppHandle, state: State<'_, AppState>) -> Result<BinaryInfo, String> {
     let config = state.config.clone();
@@ -445,6 +497,30 @@ async fn pair_device(
             return Err("未找到 adb。".into());
         }
         adb::pair_device(&path, &host, port, &code)
+    })
+    .await?
+}
+
+/// 检测单个设备 ADB 是否在线（state == "device"）。
+/// 供投屏前判断连接是否仍有效：停留在详情页过久时，网络设备可能已 offline。
+#[tauri::command]
+async fn is_device_online(
+    serial: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let config = state.config.clone();
+    blocking(move || {
+        let path = {
+            let cfg = config.lock().unwrap();
+            adb::resolve(&app, "adb", &cfg.adb_path)
+        };
+        if path.as_os_str().is_empty() {
+            return Ok(false);
+        }
+        Ok(adb::list_devices(&path)
+            .iter()
+            .any(|d| d.serial == serial && d.state == "device"))
     })
     .await?
 }
@@ -1488,8 +1564,12 @@ pub fn run() {
             clear_device_config,
             clear_app_config,
             toggle_star,
+            record_recent_app,
+            remove_recent_app,
+            clear_recent_apps,
             get_binary_info,
             list_devices,
+            is_device_online,
             connect_device,
             get_device_info,
             enable_wifi_device,

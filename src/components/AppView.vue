@@ -3,16 +3,27 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import { t, translateError, appLabel } from '../i18n'
 import {
-  state, filteredStarred, filteredOthers, loadApps, startCast,
-  toggleStar, clearLayer, isAppCasting, appCastSessions, focusSession,
+  state, filteredStarred, filteredOthers, recentApps, loadApps, startCast,
+  toggleStar, removeRecentApp, clearRecentApps, clearLayer, isAppCasting,
+  appCastSessions, focusSession,
   pickApkFiles, installFromLocal, exportAndInstall, exportAndInstallBatch,
   pickSaveDir, exportApkToLocal,
 } from '../store'
 import AppTile from './AppTile.vue'
 
 const message = useMessage()
-const menu = reactive({ visible: false, x: 0, y: 0, app: null })
+const menu = reactive({ visible: false, x: 0, y: 0, app: null, recent: false })
 const duplicate = reactive({ visible: false, app: null })
+
+// 投屏下拉：镜像 / 扩展；投屏启动期间显示 loading
+const castOptions = computed(() => [
+  { label: t('mirrorCast'), key: 'mirror' },
+  { label: t('extendedCast'), key: 'extended' },
+])
+function onCastSelect(key) {
+  if (state.starting) return
+  startCast({ mode: key, app: null })
+}
 
 // 安装对话框：mode = 'local'（本机 APK）| 'transfer'（从当前设备提取，支持多应用×多设备）
 const installDialog = reactive({
@@ -52,9 +63,32 @@ const groupedResult = computed(() => {
 
 function openMenu(event, app) {
   menu.app = app
+  menu.recent = false
   menu.x = Math.min(event.clientX, window.innerWidth - 210)
   menu.y = Math.min(event.clientY, window.innerHeight - 150)
   menu.visible = true
+}
+
+// 最近区块右键：额外提供「从最近移除」
+function openRecentMenu(event, app) {
+  menu.app = app
+  menu.recent = true
+  menu.x = Math.min(event.clientX, window.innerWidth - 210)
+  menu.y = Math.min(event.clientY, window.innerHeight - 180)
+  menu.visible = true
+}
+
+async function onRemoveRecent() {
+  if (!menu.app) return
+  const pkg = menu.app.package
+  closeMenu()
+  try { await removeRecentApp(pkg) }
+  catch (e) { message.error(translateError(e)) }
+}
+
+async function onClearRecent() {
+  try { await clearRecentApps() }
+  catch (e) { message.error(translateError(e)) }
 }
 
 function closeMenu() {
@@ -272,9 +306,12 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
       </span>
       <n-button size="small" secondary :loading="state.loadingApps" @click="loadApps(true)">⟳ {{ t('refreshApps') }}</n-button>
       <n-button size="small" secondary @click="openLocalInstall">📲 {{ t('installApk') }}</n-button>
-      <button class="primary-action" :disabled="state.starting" @click="startCast({ mode: 'mirror', app: null })">
-        <span>▣</span>{{ t('mirrorScreen') }}
-      </button>
+      <n-dropdown trigger="click" :options="castOptions" :disabled="state.starting" @select="onCastSelect">
+        <button class="primary-action" :disabled="state.starting">
+          <span v-if="state.starting" class="btn-spinner"></span>
+          <span v-else>▣</span>{{ state.starting ? t('castingStarting') : t('castScreen') }}
+        </button>
+      </n-dropdown>
     </div>
 
     <div v-if="state.loadingApps && !state.apps.length" class="app-grid">
@@ -302,6 +339,28 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
             :launching="launchingPackage === app.package"
             @launch="launchApp"
             @context="openMenu"
+          />
+        </div>
+      </section>
+
+      <section v-if="recentApps.length" class="apps-section">
+        <div class="section-head">
+          <span class="section-bar recent-bar"></span>
+          <span class="section-title">🕘 {{ t('recentApps') }}</span>
+          <span class="section-count">{{ recentApps.length }}</span>
+          <n-button size="tiny" quaternary class="clear-recent" @click="onClearRecent">{{ t('clearRecent') }}</n-button>
+          <span class="section-line"></span>
+        </div>
+        <div class="app-grid">
+          <AppTile
+            v-for="app in recentApps"
+            :key="'recent-' + app.package"
+            :app="app"
+            :starred="isStarred(app)"
+            :cast-count="appCastSessions(app).length"
+            :launching="launchingPackage === app.package"
+            @launch="launchApp"
+            @context="openRecentMenu"
           />
         </div>
       </section>
@@ -516,6 +575,7 @@ onUnmounted(() => window.removeEventListener('click', closeMenu))
     </n-modal>
 
     <div v-if="menu.visible" class="context-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop>
+      <button v-if="menu.recent" @click="onRemoveRecent"><span>✕</span>{{ t('removeRecent') }}</button>
       <button @click="starCurrent"><span>★</span>{{ isStarred(menu.app) ? t('menuUnstar') : t('menuStar') }}</button>
       <button @click="openConfig('app', menu.app?.package, menu.app?.label)"><span>⚙</span>{{ t('menuAppConfig') }}</button>
       <button @click="clearAppConfig"><span>↺</span>{{ t('menuClearApp') }}</button>

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useMessage, darkTheme } from 'naive-ui'
 import {
-  state, currentDevice, init, refreshSessions, saveSettings, saveUiPrefs,
+  state, currentDevice, init, refreshSessions, refreshDevices, saveSettings, saveUiPrefs,
   copyCommand, stopCast, setNotifier, toggleLanguage, toggleTheme, getAppVersion,
   checkAppUpdate, downloadAndInstallUpdate, openExternalUrl,
 } from './store'
@@ -156,6 +156,13 @@ async function quickToggleTheme() {
   } catch (_) { /* 静默 */ }
 }
 
+// 从设备详情页（或 AI 页）返回设备主页时，刷新一次设备列表，
+// 让停留详情页期间掉线/新上线的设备状态及时反映在主页。
+function goBackToDevices() {
+  state.view = 'device'
+  refreshDevices()
+}
+
 let timer = null
 onMounted(() => {
   init()
@@ -170,7 +177,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
     <n-layout class="shell">
       <n-layout-header class="header">
         <div class="brand">
-          <button v-if="state.view !== 'device'" class="back-button" @click="state.view = 'device'">←</button>
+          <button v-if="state.view !== 'device'" class="back-button" @click="goBackToDevices">←</button>
           <div class="brand-mark">S</div>
           <span class="brand-name">ScrcpyDesk</span>
           <template v-if="state.view === 'apps' && currentDevice">

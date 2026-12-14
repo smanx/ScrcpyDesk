@@ -237,6 +237,8 @@ pub struct AppConfigStore {
     pub apps: HashMap<String, HashMap<String, ConfigPatch>>,
     /// 星标：serial -> [package]
     pub starred: HashMap<String, Vec<String>>,
+    /// 最近运行的应用：serial -> [package]（最新在前，去重）
+    pub recent_apps: HashMap<String, Vec<String>>,
     pub adb_path: String,
     pub scrcpy_path: String,
     pub last_device: String,
@@ -275,6 +277,7 @@ impl Default for AppConfigStore {
             devices: HashMap::new(),
             apps: HashMap::new(),
             starred: HashMap::new(),
+            recent_apps: HashMap::new(),
             adb_path: String::new(),
             scrcpy_path: String::new(),
             last_device: String::new(),

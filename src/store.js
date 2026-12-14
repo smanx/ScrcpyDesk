@@ -64,6 +64,16 @@ export const starredApps = computed(() =>
     .filter(Boolean),
 )
 
+export const recentPackages = computed(() =>
+  state.config.recent_apps?.[state.selectedSerial] || [],
+)
+
+export const recentApps = computed(() =>
+  recentPackages.value
+    .map((pkg) => state.apps.find((a) => a.package === pkg))
+    .filter(Boolean),
+)
+
 export const otherApps = computed(() =>
   state.apps.filter((a) => !starredPackages.value.includes(a.package)),
 )
@@ -259,8 +269,24 @@ export async function startCast(overrides = {}) {
     ...overrides,
   }
   try {
+    // 投屏前检测 ADB 连接：停留在详情页过久可能导致网络设备的 adb 掉线，
+    // 此时直接投屏会失败。先检测，未连接则重连，连接成功后再开始投屏。
+    // 检测/连接/投屏都放在同一 try 内，任一环节失败才统一提示失败。
+    let online = false
+    try {
+      online = await invoke('is_device_online', { serial: req.serial })
+    } catch (_) {
+      online = false
+    }
+    if (!online) {
+      await logCastEvent(`startCast: device offline, reconnecting ${req.serial}`)
+      await invoke('connect_device', { ip: req.serial })
+      await logCastEvent(`startCast: device reconnected ${req.serial}`)
+    }
     const session = await invoke('start_cast', { req })
     state.sessions = [session, ...state.sessions]
+    // 记录最近运行的应用（镜像投屏 app 为 null，不记录）
+    if (req.app) recordRecentApp(req.app, req.serial)
     try { await invoke('show_controller') } catch (_) { /* 忽略 */ }
     // 连接成功后触发「连接后操作」（延迟 + 屏幕/锁屏，后端幂等执行），不阻塞 UI
     invoke('apply_after_connect_actions', { serial: req.serial, package: req.app || null })
@@ -566,6 +592,37 @@ export async function toggleStar(packageName) {
     package: packageName,
   })
   state.config = { ...state.config, starred: { ...state.config.starred, [state.selectedSerial]: stars } }
+}
+
+// 最近运行：记录 / 移除单个 / 清空（配置变更即时反映到界面）
+export async function recordRecentApp(packageName, serial = state.selectedSerial) {
+  if (!serial || !packageName) return
+  try {
+    const list = await invoke('record_recent_app', { serial, package: packageName })
+    state.config = {
+      ...state.config,
+      recent_apps: { ...state.config.recent_apps, [serial]: list },
+    }
+  } catch (_) { /* 静默：最近运行是辅助功能，不应影响投屏 */ }
+}
+
+export async function removeRecentApp(packageName) {
+  const list = await invoke('remove_recent_app', {
+    serial: state.selectedSerial,
+    package: packageName,
+  })
+  state.config = {
+    ...state.config,
+    recent_apps: { ...state.config.recent_apps, [state.selectedSerial]: list },
+  }
+}
+
+export async function clearRecentApps() {
+  await invoke('clear_recent_apps', { serial: state.selectedSerial })
+  state.config = {
+    ...state.config,
+    recent_apps: { ...state.config.recent_apps, [state.selectedSerial]: [] },
+  }
 }
 
 // 本机 APK 选择（可多选）

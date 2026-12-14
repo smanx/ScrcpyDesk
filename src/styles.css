@@ -225,6 +225,13 @@ html { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; 
   white-space: nowrap;
 }
 .primary-action:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(109, 94, 252, .35); }
+.btn-spinner {
+  width: 12px; height: 12px; flex: none;
+  border: 2px solid rgba(255, 255, 255, .45); border-top-color: #fff; border-radius: 50%;
+  animation: tile-spin .7s linear infinite;
+}
+.section-bar.recent-bar { background: var(--faint); }
+.clear-recent { margin-left: 4px; }
 
 .app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 10px; }
 .app-tile {
