@@ -249,9 +249,12 @@ pub struct AppConfigStore {
     pub removed_devices: Vec<String>,
     /// 投屏悬浮遥控器窗口位置（物理像素）
     pub controller_pos: Option<(i32, i32)>,
-    /// 投屏悬浮遥控器是否处于展开态
+    /// 投屏悬浮遥控器是否处于展开态（旧字段，保留兼容）
     #[serde(default = "default_controller_expanded")]
     pub controller_expanded: bool,
+    /// 悬浮导航条展开级别：0=悬浮球 1=常用按钮 2=全部按钮
+    #[serde(default)]
+    pub controller_level: u8,
     /// 悬浮遥控器当前标签页：device / window
     pub controller_tab: String,
     /// 悬浮控制栏吸附边：bottom / top / left / right / free（默认 bottom）
@@ -286,6 +289,7 @@ impl Default for AppConfigStore {
             removed_devices: Vec::new(),
             controller_pos: None,
             controller_expanded: true,
+            controller_level: 0,
             controller_tab: "device".into(),
             controller_edge: default_controller_edge(),
             controller_edge_offset: 0,

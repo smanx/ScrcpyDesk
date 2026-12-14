@@ -820,9 +820,15 @@ fn get_controller_prefs(state: State<'_, AppState>) -> (Option<(i32, i32)>, bool
 #[tauri::command]
 fn show_controller(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("controller") {
-        win.show().map_err(|e| e.to_string())?;
-        // 与主窗口同层级：主窗口被其它窗口覆盖时，控制栏也应被覆盖
+        // 不置顶：作为投屏窗口的 owned window，只在 owner 之上，
+        // owner 被其它窗口遮挡时也跟着被遮挡，owner 最小化时自动隐藏。
         let _ = win.set_always_on_top(false);
+        win.show().map_err(|e| e.to_string())?;
+        // 用 Tauri 原生句柄绑定 owner（不依赖窗口标题，HTML <title> 会覆盖 conf 标题）
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = win.hwnd() {
+            window_rect::bind_controller_owner(hwnd.0 as isize);
+        }
     }
     Ok(())
 }
@@ -832,7 +838,23 @@ fn auto_hide_controller(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("controller") {
         win.hide().map_err(|e| e.to_string())?;
     }
+    // 不解绑 owner：投屏窗口最小化/恢复的隐藏显示交给 owned window 原生行为。
+    // 这里只在投屏会话真正结束时调用；下次 show_controller 会重新绑定（scrcpy HWND 每次投屏都会变）。
     Ok(())
+}
+
+/// 查询投屏窗口是否最小化：最小化时前端应跳过定位（不主动 hide，交给 owned window）。
+#[tauri::command]
+fn is_scrcpy_minimized() -> bool {
+    window_rect::scrcpy_minimized()
+}
+
+/// 悬浮控制窗口当前是否可见（供最小化恢复后的兜底显示判断）。
+#[tauri::command]
+fn is_controller_visible(app: AppHandle) -> bool {
+    app.get_webview_window("controller")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -869,6 +891,7 @@ fn save_controller_position(
     edge: Option<String>,
     edge_offset: Option<i32>,
     thickness: Option<u32>,
+    level: Option<u8>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let mut cfg = state.config.lock().unwrap();
@@ -878,6 +901,7 @@ fn save_controller_position(
     if let Some(e) = edge { cfg.controller_edge = e; }
     if let Some(o) = edge_offset { cfg.controller_edge_offset = o; }
     if let Some(t) = thickness { cfg.controller_bar_thickness = t; }
+    if let Some(l) = level { cfg.controller_level = l.min(2); }
     config::save(&app, &cfg)
 }
 
@@ -1363,6 +1387,101 @@ fn get_app_version(app: AppHandle) -> String {
 }
 
 /// 返回控制端主显示器的本地 PPI（供 PPI/DPI 配置提示）
+/// 悬浮球三个级别的目标逻辑尺寸（宽, 高）：0=球 1=常用(4列1行) 2=全部(8列4行)。
+/// 展开面板会把所有按钮一次性铺满、无滚动；实际尺寸会被 clamp 到投屏窗口内。
+/// 整体按面积 ~75% 缩小（线性系数 √0.75≈0.866）。
+fn bubble_size(level: u8) -> (f64, f64) {
+    match level {
+        0 => (48.0, 48.0),
+        1 => (211.0, 68.0),
+        _ => (398.0, 201.0),
+    }
+}
+
+/// 把悬浮导航条定位到投屏窗口内部。desired_x/y 为期望的左上角（物理像素），
+/// 会 clamp 到投屏窗口矩形内，保证整条不越界；找不到投屏窗口时回退到主窗口。
+/// level: 0=悬浮球 1=常用 2=全部。返回实际物理几何 {x,y,w,h}。
+#[tauri::command]
+fn place_controller_bubble(
+    app: AppHandle,
+    desired_x: i32,
+    desired_y: i32,
+    level: u8,
+) -> Result<(i32, i32, u32, u32), String> {
+    let controller = app.get_webview_window("controller").ok_or("控制栏窗口不存在")?;
+    // 每 200ms 确保 owner 绑定：scrcpy 窗口可能比 controller 晚创建，
+    // 显示时尚未就绪，这里持续重试直到绑定成功（绑定后悬浮球才在投屏窗口之上）。
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = controller.hwnd() {
+        window_rect::bind_controller_owner(hwnd.0 as isize);
+    }
+    let (mx, my, mw, mh) = match window_rect::scrcpy_window_bounds() {
+        Some((x, y, w, h)) => (x, y, w, h),
+        None => {
+            let main = app.get_webview_window("main").ok_or("主窗口不存在")?;
+            let mp = main.outer_position().map_err(|e| e.to_string())?;
+            let ms = main.outer_size().map_err(|e| e.to_string())?;
+            (mp.x, mp.y, ms.width as i32, ms.height as i32)
+        }
+    };
+    let scale = app.get_webview_window("main")
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0);
+    let (lw, lh) = bubble_size(level);
+    let pad = (6.0 * scale).round() as i32; // 与投屏窗口边缘的内边距
+    // 展开面板尺寸 clamp 到投屏窗口可用区域：窗口再小也不越界（按钮由前端等比缩小）
+    let avail_w = (mw - 2 * pad).max((56.0 * scale).round() as i32);
+    let avail_h = (mh - 2 * pad).max((56.0 * scale).round() as i32);
+    let target_w = (lw * scale).round() as i32;
+    let target_h = (lh * scale).round() as i32;
+    let w = target_w.min(avail_w);
+    let h = target_h.min(avail_h);
+    // clamp：窗口整体必须落在投屏窗口内
+    let min_x = mx + pad;
+    let min_y = my + pad;
+    let max_x = (mx + mw - pad - w).max(min_x);
+    let max_y = (my + mh - pad - h).max(min_y);
+    let x = desired_x.clamp(min_x, max_x);
+    let y = desired_y.clamp(min_y, max_y);
+    controller.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)))
+        .map_err(|e| e.to_string())?;
+    controller.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(w as u32, h as u32)))
+        .map_err(|e| e.to_string())?;
+    Ok((x, y, w as u32, h as u32))
+}
+
+/// 拖动专用：只移动窗口位置（不做 resize），clamp 到投屏窗口内。
+/// 用当前窗口尺寸计算边界，返回实际落点 {x,y}。
+#[tauri::command]
+fn move_controller(app: AppHandle, desired_x: i32, desired_y: i32) -> Result<(i32, i32), String> {
+    let controller = app.get_webview_window("controller").ok_or("控制栏窗口不存在")?;
+    let (mx, my, mw, mh) = match window_rect::scrcpy_window_bounds() {
+        Some((x, y, w, h)) => (x, y, w, h),
+        None => {
+            let main = app.get_webview_window("main").ok_or("主窗口不存在")?;
+            let mp = main.outer_position().map_err(|e| e.to_string())?;
+            let ms = main.outer_size().map_err(|e| e.to_string())?;
+            (mp.x, mp.y, ms.width as i32, ms.height as i32)
+        }
+    };
+    let size = controller.outer_size().map_err(|e| e.to_string())?;
+    let w = size.width as i32;
+    let h = size.height as i32;
+    let scale = app.get_webview_window("main")
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0);
+    let pad = (6.0 * scale).round() as i32;
+    let min_x = mx + pad;
+    let min_y = my + pad;
+    let max_x = (mx + mw - pad - w).max(min_x);
+    let max_y = (my + mh - pad - h).max(min_y);
+    let x = desired_x.clamp(min_x, max_x);
+    let y = desired_y.clamp(min_y, max_y);
+    controller.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)))
+        .map_err(|e| e.to_string())?;
+    Ok((x, y))
+}
+
 /// 把悬浮控制栏吸附到主软件窗口的指定边；返回计算出的物理几何 {x,y,w,h}。
 /// 控制栏跟随主窗口移动/缩放（前端定时调用本命令重新吸附）。
 /// edge: bottom/top/left/right；offset 为沿边两端留白；thickness 为栏厚度（0=用默认）。
@@ -1610,6 +1729,10 @@ pub fn run() {
             set_controller_position,
             resize_controller,
             save_controller_position,
+            place_controller_bubble,
+            move_controller,
+            is_scrcpy_minimized,
+            is_controller_visible,
             get_app_version,
             get_local_ppi,
             snap_controller,

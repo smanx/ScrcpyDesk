@@ -415,7 +415,7 @@ body:has(.remote-root),
 }
 .remote-root {
   width: 100%; height: 100%; padding: 5px;
-  display: flex; gap: 5px;
+  display: flex; flex-direction: column; gap: 5px;
   transition: opacity .4s ease;
   border-radius: 12px;
   background: rgba(18, 24, 40, .9);
@@ -426,10 +426,20 @@ body:has(.remote-root),
   font-family: Inter, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   box-sizing: border-box;
 }
-/* 水平吸附（上/下）：纵向排布，按钮横向滚动 */
-.remote-root.horizontal { flex-direction: column; }
-/* 垂直吸附（左/右）：横向排布，按钮纵向滚动 */
-.remote-root.vertical { flex-direction: row; }
+/* 三级：0=悬浮球（透明圆底、可拖动）1=常用横排 2=全部网格 */
+.remote-root.level-0 {
+  padding: 0; background: transparent; border: none; box-shadow: none; backdrop-filter: none;
+}
+.remote-root.idle { opacity: .4; }
+.remote-root.idle:hover { opacity: 1; }
+
+/* 展开面板头部：标题 + 展开/收起按钮 */
+.remote-bar-head {
+  display: flex; align-items: center; gap: 4px; flex: none; min-height: 18px;
+  cursor: default;
+}
+.remote-bar-title { flex: 1; min-width: 0; font-size: 10px; font-weight: 700; color: #b9c6dc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.remote-head-actions { display: flex; gap: 3px; flex: none; }
 
 .remote-head {
   display: flex; align-items: center; gap: 4px; flex: none; min-height: 18px;
@@ -460,31 +470,27 @@ body:has(.remote-root),
 .remote-tabs button { flex: 1; height: 24px; padding: 0; border-radius: 6px; border: 1px solid transparent; background: rgba(255, 255, 255, .05); color: #94a3b8; font-size: 10px; font-weight: 600; cursor: pointer; font-family: inherit; white-space: nowrap; }
 .remote-tabs button.active { background: rgba(109, 94, 252, .32); border-color: rgba(148, 163, 184, .28); color: #fff; }
 
-/* 可滚动的按钮容器：横条横向滚动，竖条纵向滚动 */
+/* 全部按钮一次性铺满网格，无滚动空间 */
 .remote-scroll {
   flex: 1; min-height: 0; min-width: 0;
-  display: flex; gap: 5px; overflow: auto;
-  scrollbar-width: none; /* 默认隐藏 */
-  scrollbar-color: transparent transparent;
+  display: grid; gap: 4px; overflow: hidden;
+  grid-template-columns: repeat(8, 1fr);
+  grid-auto-rows: 1fr;
 }
-.horizontal .remote-scroll { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
-.vertical .remote-scroll { flex-direction: column; overflow-y: auto; overflow-x: hidden; }
-.remote-scroll::-webkit-scrollbar { width: 0; height: 0; }
-/* 滚动时短暂显示细滚动条 */
-.remote-scroll.scrolling { scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.55) transparent; }
-.remote-scroll.scrolling::-webkit-scrollbar { height: 3px; width: 3px; }
-.remote-scroll.scrolling::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, .55); border-radius: 2px; }
-.remote-scroll.scrolling::-webkit-scrollbar-track { background: transparent; }
+/* 常用级别：4 个按钮一排铺满 */
+.remote-root.level-1 .remote-scroll { grid-template-columns: repeat(4, 1fr); }
+/* 按钮填满各自格子，随面板尺寸等比缩放，内容绝不溢出窗口 */
 .remote-tile {
-  flex: none; width: 52px; height: 46px; padding: 3px 2px; border-radius: 9px;
+  width: auto; height: auto; min-width: 0; min-height: 0; padding: 2px 1px; border-radius: 9px;
+  overflow: hidden;
   border: 1px solid rgba(148, 163, 184, .22);
   background: rgba(255, 255, 255, .07); color: #f1f5f9;
   cursor: pointer; transition: background .15s, transform .12s;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
   font-family: inherit;
 }
-.remote-icon { font-size: 17px; line-height: 1; }
-.remote-label { font-size: 9px; line-height: 1.1; color: #cbd5e1; white-space: nowrap; }
+.remote-icon { font-size: clamp(10px, 15px, 2.1vh); line-height: 1; }
+.remote-label { font-size: clamp(5px, 8px, 1.15vh); line-height: 1.1; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .remote-tile:hover:not(:disabled) { background: rgba(109, 94, 252, .38); }
 .remote-tile:active:not(:disabled) { transform: scale(.94); }
 .remote-tile:disabled { opacity: .4; cursor: not-allowed; }
@@ -503,15 +509,17 @@ body:has(.remote-root),
 .text-panel-action:disabled { opacity: .4; cursor: not-allowed; }
 .remote-status { height: 12px; flex: none; text-align: center; font-size: 9px; color: #8ee7bb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* 折叠态：贴边细条，点击展开 */
-.remote-root.collapsed { padding: 0; background: rgba(18, 24, 40, .82); border-color: rgba(148, 163, 184, .2); border-radius: 8px; }
-.remote-root.collapsed.idle { opacity: .35; }
-.remote-root.collapsed.idle:hover { opacity: 1; }
+/* 悬浮球：圆形、可拖动，位于投屏窗口内部 */
 .remote-fab {
-  width: 100%; height: 100%; padding: 0; border: none; background: transparent;
-  color: #b9c6dc; font-size: 16px; cursor: pointer;
+  width: 100%; height: 100%; padding: 0; border: 1px solid rgba(148, 163, 184, .28);
+  border-radius: 50%;
+  background: rgba(18, 24, 40, .82); color: #e8eef8; font-size: 17px;
+  cursor: grab; touch-action: none;
   display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .4); backdrop-filter: blur(14px);
+  transition: transform .12s, opacity .4s ease;
 }
+.remote-fab:active { cursor: grabbing; transform: scale(.94); }
 
 /* ── AI 任务 ── */
 .ai-page { display: flex; flex-direction: column; gap: 16px; }

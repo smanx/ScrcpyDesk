@@ -8,9 +8,11 @@ import { setThemePreference } from '../theme'
 
 const sessions = ref([])
 const selectedId = ref('')
-const expanded = ref(true)
+// 三级展开：0=悬浮球 1=常用按钮 2=全部按钮
+const level = ref(1)
 const tab = ref('device')
-const position = ref(null)
+const position = ref(null) // 悬浮球当前物理左上角 [x, y]
+const geom = ref(null) // 当前窗口物理几何 {x,y,w,h}
 const status = ref('')
 const fps = ref(null)
 const skipped = ref(0)
@@ -93,7 +95,15 @@ const windowActions = computed(() => [
   { shortcut: 'fps', icon: 'ƒ', label: t('remoteFps') },
 ])
 
-// 所有按钮列成一排：合并设备动作与窗口动作
+// 常用按钮（展开级别 1）：返回、主页、菜单、多任务
+const commonActions = computed(() => [
+  { code: 4, icon: '‹', label: t('remoteBack') },
+  { code: 3, icon: '⌂', label: t('remoteHome') },
+  { code: 82, icon: '☰', label: t('remoteMenu') },
+  { code: 187, icon: '▤', label: t('remoteRecents') },
+])
+
+// 所有按钮：展开级别 2 显示（常用项已在级别 1 出现，这里保留完整集合）
 const allActions = computed(() => [...deviceActions.value, ...windowActions.value])
 
 // 速率：实时帧率 × 分辨率像素数 = 每秒处理的百万像素数
@@ -119,22 +129,50 @@ function showStatus(text) {
   }, 2200)
 }
 
-// 吸附定位：长度跟随当前窗口在该边方向上的尺寸，由后端按显示器计算并设置
-async function applyBarGeometry() {
+// 定位：按当前展开级别把窗口放到投屏窗口内部，clamp 由后端保证不越界。
+// desired 为悬浮球期望的左上角物理坐标；不传则用上次位置（或投屏窗口左上角内侧）。
+async function applyBubbleGeometry(desiredX = null, desiredY = null) {
+  let x = desiredX
+  let y = desiredY
+  if (x === null || y === null) {
+    const saved = position.value
+    if (saved) {
+      [x, y] = saved
+    } else {
+      // 首次：放到投屏窗口内部左上角附近（后端会 clamp 到安全位置）
+      x = -100000
+      y = -100000
+    }
+  }
   try {
-    // 折叠态用细条厚度（18px），展开态用配置的厚度（0=默认）
-    const thickness = expanded.value ? barThickness.value : 18
-    const geom = await invoke('snap_controller', {
-      edge: edge.value,
-      offset: edgeOffset.value,
-      thickness,
-      collapsed: !expanded.value,
+    const g = await invoke('place_controller_bubble', {
+      desiredX: x,
+      desiredY: y,
+      level: level.value,
     })
-    if (geom) barGeom.value = { x: geom[0], y: geom[1], w: geom[2], h: geom[3] }
+    if (g) {
+      geom.value = { x: g[0], y: g[1], w: g[2], h: g[3] }
+      position.value = [g[0], g[1]]
+      if (desiredX !== null) persist()
+    }
   } catch (_) { /* 忽略 */ }
 }
 
-const isHorizontal = computed(() => edge.value === 'top' || edge.value === 'bottom')
+// 展开级别切换：0=球 → 1=常用 → 2=全部 → 回到 0；任意级别都可折叠回球
+async function setLevel(next) {
+  const target = Math.max(0, Math.min(2, next))
+  if (target === level.value) return
+  level.value = target
+  markActive()
+  await applyBubbleGeometry()
+}
+
+function collapseToBubble() {
+  setLevel(0)
+}
+
+// 展开面板一律纵向内容，横向/纵向吸附的概念不再使用（悬浮球在窗口内自由定位）
+const isHorizontal = computed(() => false)
 
 // 滚轮 / 按住拖动滚动控制栏内容
 function onWheel(event) {
@@ -191,26 +229,100 @@ function persist() {
   invoke('save_controller_position', {
     x,
     y,
-    expanded: expanded.value,
+    expanded: level.value > 0,
     tab: tab.value,
     edge: edge.value,
     edgeOffset: edgeOffset.value,
     thickness: barThickness.value,
+    level: level.value,
   }).catch(() => {})
 }
 
-async function toggle() {
-  expanded.value = !expanded.value
+// ── 悬浮球拖动（重写）──
+// 抖动根因：旧实现每帧用相对 clientX + place_controller_bubble（含 set_size），
+// 且 200ms 定时定位与拖动争抢。新实现：
+//  1) 用 screenX/screenY 屏幕绝对坐标，不受窗口自身移动导致的坐标漂移影响；
+//  2) 拖动中只调 move_controller（仅 set_position，不 resize）；
+//  3) rAF 节流，每帧最多一次定位，且丢弃中间帧只保留最新目标；
+//  4) dragging 标志让 snapTimer 暂停重新定位，避免争抢。
+let bubbleDrag = null
+let dragRaf = 0
+let dragTarget = null
+function isDragging() { return !!bubbleDrag }
+
+async function onBubblePointerDown(event) {
+  if (event.button !== 0) return
   markActive()
-  await applyBarGeometry()
-  persist()
+  const g = geom.value
+  const scale = await appWindow.scaleFactor().catch(() => 1)
+  bubbleDrag = {
+    startScreenX: event.screenX,
+    startScreenY: event.screenY,
+    startX: g ? g.x : (position.value?.[0] ?? 0),
+    startY: g ? g.y : (position.value?.[1] ?? 0),
+    scale: scale || 1,
+    moved: false,
+  }
+  dragTarget = null
+  try { event.currentTarget.setPointerCapture?.(event.pointerId) } catch (_) {}
 }
 
-// 吸附边改变时重新定位
-async function setEdge(next) {
-  edge.value = next
-  await applyBarGeometry()
-  persist()
+function flushDrag() {
+  dragRaf = 0
+  if (!bubbleDrag || !dragTarget) return
+  const { x, y } = dragTarget
+  dragTarget = null
+  invoke('move_controller', { desiredX: x, desiredY: y })
+    .then((g) => {
+      if (!g || !bubbleDrag) return
+      geom.value = { ...(geom.value || {}), x: g[0], y: g[1] }
+      position.value = [g[0], g[1]]
+    })
+    .catch(() => {})
+}
+
+function onBubblePointerMove(event) {
+  if (!bubbleDrag) return
+  const dx = (event.screenX - bubbleDrag.startScreenX) * bubbleDrag.scale
+  const dy = (event.screenY - bubbleDrag.startScreenY) * bubbleDrag.scale
+  if (Math.abs(dx) > 3 || Math.abs(dy) > 3) bubbleDrag.moved = true
+  if (!bubbleDrag.moved) return
+  dragTarget = {
+    x: Math.round(bubbleDrag.startX + dx),
+    y: Math.round(bubbleDrag.startY + dy),
+  }
+  if (!dragRaf) dragRaf = requestAnimationFrame(flushDrag)
+  markActive()
+}
+
+async function onBubblePointerUp(event) {
+  if (!bubbleDrag) return
+  const moved = bubbleDrag.moved
+  bubbleDrag = null
+  if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0 }
+  const target = dragTarget
+  dragTarget = null
+  try { event.currentTarget.releasePointerCapture?.(event.pointerId) } catch (_) {}
+  markActive()
+  if (!moved && level.value === 0) {
+    setLevel(1)
+    return
+  }
+  if (moved) {
+    // 松手后按最终目标重新完整定位（含 clamp），再持久化
+    const x = target ? target.x : position.value?.[0]
+    const y = target ? target.y : position.value?.[1]
+    try {
+      const g = await invoke('place_controller_bubble', {
+        desiredX: x, desiredY: y, level: level.value,
+      })
+      if (g) {
+        geom.value = { x: g[0], y: g[1], w: g[2], h: g[3] }
+        position.value = [g[0], g[1]]
+      }
+    } catch (_) { /* 忽略 */ }
+    persist()
+  }
 }
 
 function switchTab(next) {
@@ -232,10 +344,10 @@ function markActive() {
 async function refresh() {
   try {
     const next = await invoke('list_sessions')
-    // 会话从无到有时（悬浮窗首次显示）：默认展开，并重置为不透明
+    // 会话从无到有时（悬浮窗首次显示）：从悬浮球开始，定位并重置为不透明
     if (!sessions.value.length && next.length) {
-      expanded.value = true
-      applyBarGeometry()
+      level.value = 0
+      applyBubbleGeometry()
       markActive()
     }
     sessions.value = next
@@ -347,16 +459,32 @@ onMounted(async () => {
     const cfg = await invoke('get_config')
     setLanguagePreference(cfg.language || 'auto')
     setThemePreference(cfg.theme || 'auto')
-    expanded.value = cfg.controller_expanded !== false
+    // 悬浮球位置：优先用保存值，否则由后端放到投屏窗口内侧
+    position.value = cfg.controller_pos || null
+    level.value = typeof cfg.controller_level === 'number'
+      ? Math.max(0, Math.min(2, cfg.controller_level))
+      : (cfg.controller_expanded !== false ? 1 : 0)
     tab.value = cfg.controller_tab === 'window' ? 'window' : 'device'
     edge.value = cfg.controller_edge || 'bottom'
     edgeOffset.value = cfg.controller_edge_offset || 0
     barThickness.value = cfg.controller_bar_thickness || 0
   } catch (_) { /* 忽略 */ }
 
-  // 吸附定位：长度跟随主窗口；定时重新吸附以跟随主窗口移动/缩放
-  await applyBarGeometry()
-  snapTimer = setInterval(() => { applyBarGeometry() }, 200)
+  // 定位到投屏窗口内部；定时重新定位以跟随投屏窗口移动/缩放。
+  // 最小化/恢复的显示交给 owned window 原生行为：不主动 hide（主动 hide 会覆盖原生
+  // 恢复逻辑，导致恢复后按钮不出现）。最小化时只跳过定位，避免把窗口定位到屏幕外。
+  await applyBubbleGeometry()
+  snapTimer = setInterval(async () => {
+    if (isDragging()) return
+    try {
+      if (await invoke('is_scrcpy_minimized')) return // owner 最小化，原生已隐藏悬浮球
+      // 兜底：若 owner 已恢复但悬浮球仍未显示（个别环境下原生未自动恢复），主动显示
+      if (!(await invoke('is_controller_visible')) && sessions.value.length) {
+        await invoke('show_controller')
+      }
+    } catch (_) { /* 忽略 */ }
+    applyBubbleGeometry()
+  }, 200)
 
   try {
     unlistenFps = await listen('scrcpy-fps', (event) => {
@@ -396,9 +524,45 @@ onUnmounted(() => {
 <template>
   <div
     class="remote-root"
-    :class="[isHorizontal ? 'horizontal' : 'vertical', { collapsed: !expanded, idle }]"
+    :class="[`level-${level}`, { idle }]"
+    @pointerdown="markActive"
+    @pointermove="markActive"
   >
-    <template v-if="expanded">
+    <!-- 级别 0：悬浮球，可在投屏窗口内拖动，单击展开常用按钮 -->
+    <button
+      v-if="level === 0"
+      class="remote-fab"
+      data-fab
+      :title="t('remoteTitle')"
+      @pointerdown="onBubblePointerDown"
+      @pointermove="onBubblePointerMove"
+      @pointerup="onBubblePointerUp"
+      @pointercancel="onBubblePointerUp"
+    >
+      <span>≡</span>
+    </button>
+
+    <!-- 级别 1 / 2：展开面板 -->
+    <template v-else>
+      <div class="remote-bar-head" data-no-drag>
+        <span class="remote-bar-title">{{ level === 1 ? t('remoteCommon') : t('remoteAll') }}</span>
+        <span class="remote-head-actions">
+          <button
+            v-if="level === 1"
+            class="edge-btn"
+            :title="t('remoteExpandAll')"
+            @click="setLevel(2)"
+          >⇱</button>
+          <button
+            v-else
+            class="edge-btn"
+            :title="t('remoteCollapse')"
+            @click="setLevel(1)"
+          >⇲</button>
+          <button class="edge-btn" :title="t('remoteCollapse')" @click="collapseToBubble">●</button>
+        </span>
+      </div>
+
       <div
         ref="scrollContainer"
         class="remote-scroll"
@@ -411,7 +575,7 @@ onUnmounted(() => {
         @pointercancel="onScrollDragUp"
       >
         <button
-          v-for="(item, index) in allActions"
+          v-for="(item, index) in level === 1 ? commonActions : allActions"
           :key="index"
           data-no-drag
           class="remote-tile"
@@ -422,6 +586,7 @@ onUnmounted(() => {
           <span class="remote-icon">{{ item.icon }}</span>
         </button>
       </div>
+
       <div v-if="textPanel" class="remote-text-panel" data-no-drag>
         <div class="text-panel-head">
           <span>{{ t('remoteTextInput') }}</span>
@@ -447,6 +612,5 @@ onUnmounted(() => {
         </template>
       </div>
     </template>
-    <button v-else class="remote-fab" data-fab :title="t('remoteTitle')" @click="toggle">≡</button>
   </div>
 </template>
